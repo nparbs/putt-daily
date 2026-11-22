@@ -6,9 +6,9 @@ import * as wx from './weather.js';
 export const GOLD = '#f2c75c', CREAM = '#fbf6e4', SOFT = '#c6e2bb';
 export const FAM = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
-export function txt(ctx, s, x, y, color = CREAM, align = 'left', font = '8px monospace') {
+export function txt(ctx, s, x, y, color = CREAM, align = 'left', font = '8px monospace', shadow = true) {
   ctx.font = font.replace('monospace', FAM); ctx.textAlign = align; ctx.textBaseline = 'top';
-  ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(s, x + 0.6, y + 0.7);
+  if (shadow) { ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(s, x + 0.6, y + 0.7); }
   ctx.fillStyle = color; ctx.fillText(s, x, y);
 }
 export function measure(ctx, s, font) { ctx.font = font.replace('monospace', FAM); return ctx.measureText(s).width; }
@@ -69,6 +69,7 @@ export function drawPlayHud(ctx, ui, st) {
   wx.drawIcon(ctx, 40, 17.5, w, 0.7);
   txt(ctx, wx.tempText(w), 46, 13.5, SOFT, 'left', '7px monospace');
   if (st.practice) txt(ctx, 'PRACTICE', 99, 13.5, '#ffb06a', 'center', 'bold 7px monospace');
+  else if (st.roundDiff != null) txt(ctx, 'Round ' + fmtDiff(st.roundDiff), 99, 13.5, diffColor(st.roundDiff), 'center', 'bold 7.5px monospace');
   txt(ctx, 'Strokes ' + Math.min(st.strokes, 8), W - 5, 13.5, CREAM, 'right', 'bold 8px monospace');
   button(ctx, ui, 'menu', W - 42, 2, 37, 10, 'MENU');
   ui.push({ id: 'menu', x: W - 52, y: 0, w: 52, h: 24 });   // bigger hit area than the drawn button
@@ -106,6 +107,7 @@ export function drawTitle(ctx, ui, st) {
   txt(ctx, st.todayLine, W / 2, 166, st.todayDone ? '#a7f070' : CREAM, 'center', 'bold 9px monospace');
   txt(ctx, 'Streak ' + st.streak + (st.nick ? '  ·  ' + st.nick : ''), W / 2, 179, SOFT, 'center', '8px monospace');
   if (st.note) txt(ctx, st.note, W / 2, 190, '#ffb06a', 'center', '7px monospace');
+  else if (st.todayDone && st.nextIn) txt(ctx, 'Next course in ' + st.nextIn, W / 2, 190, SOFT, 'center', '7px monospace');
   txt(ctx, 'Drag back from the ball, release to putt.', W / 2, 201, CREAM, 'center', '7px monospace');
   txt(ctx, '9 holes · 8 strokes max a hole', W / 2, 212, SOFT, 'center', '7px monospace');
 
@@ -179,6 +181,7 @@ export function drawCard(ctx, ui, st) {
     if (st.nameErr) button(ctx, ui, 'rename', W / 2 - 40, yt + 46, 80, 20, 'Change name');
   }
   if (st.vsLine) txt(ctx, st.vsLine, W / 2, st.practice ? yt + 22 : yt + 59, '#ff9a84', 'center', 'bold 8.5px monospace');
+  else if (!st.practice && st.nextIn && !st.nameErr) txt(ctx, 'Next course in ' + st.nextIn, W / 2, yt + 59, SOFT, 'center', '7.5px monospace');
   button(ctx, ui, 'menu', 8, 282, 48, 28, 'Menu');
   button(ctx, ui, 'board', 60, 282, 56, 28, 'Leaderboard');
   if (!st.practice) button(ctx, ui, 'copy', 120, 282, 52, 28, st.copied ? st.copied : st.shareLabel, true, 'main');
@@ -236,7 +239,7 @@ export function drawBoard(ctx, ui, st) {
       ctx.fillRect(8, y, W - 16, BOARD_ROW - 1);
       const medal = ['#f2c75c', '#d8dde3', '#d08a4e'][e.r - 1];
       if (medal) { ctx.fillStyle = medal; ctx.beginPath(); ctx.arc(19, y + 8.5, 5.5, 0, 6.2832); ctx.fill(); }
-      txt(ctx, String(e.r), 19, y + 4, medal ? '#2a1d05' : SOFT, 'center', 'bold 8px monospace');
+      txt(ctx, String(e.r), 19, y + 4, medal ? '#2a1d05' : SOFT, 'center', 'bold 8px monospace', !medal);
       let nick = e.nick;
       ctx.font = 'bold 8px ' + FAM;
       const room = e.bot ? 70 : 88;
@@ -310,7 +313,7 @@ export function drawStats(ctx, ui, st) {
     txt(ctx, DIST_LABELS[i], 36, y + 1, col, 'right', 'bold 7.5px monospace');
     ctx.fillStyle = n ? col : 'rgba(255,255,255,0.15)'; ctx.globalAlpha = n ? 0.85 : 1;
     ctx.fillRect(42, y, w, rowH - 3); ctx.globalAlpha = 1;
-    if (n) txt(ctx, String(n), 42 + w - 2, y + 1, '#1b1b12', 'right', 'bold 7px monospace');
+    if (n) txt(ctx, String(n), 42 + w - 2, y + 1, '#1b1b12', 'right', 'bold 7px monospace', false);
   }
 
   panel(ctx, 8, 222, W - 16, 52);

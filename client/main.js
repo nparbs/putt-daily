@@ -24,6 +24,7 @@ function fit() {
     K = k;
     canvas.width = W * k; canvas.height = H * k;
     if (hole) layer = buildLayer(hole, K);
+    if (shotView) shotView.layer = buildLayer(shotView.hole, K);
     titleLayer = null;
   }
   canvas.style.width = (W * k / dpr) + 'px';
@@ -120,6 +121,7 @@ function checkFinish(silent, now = performance.now()) {
   if (last) {
     const pt = parTotal(course);
     store.recordRun(run.day, run.mode, run.strokes, pt, run.holes.length === 9 ? run.holes : null);
+    archiveCache = null; statsCache = null;
     store.saveRun(run.mode, null);
     card = { day: run.day, mode: run.mode, strokes: run.strokes.slice(), course };
     if (run.mode === 'daily') submitScored(run.day);
@@ -166,10 +168,10 @@ async function submitScored(day) {
   } else store.setSubmit(day, { err: 'rejected' });
 }
 let retryN = 0, retryTimer = 0;
-function retrySubmit() {
+async function retrySubmit() {
   for (const d of [today(), today() - 1]) {
     const sc = d >= 1 && store.getScored(d);
-    if (sc && (!sc.sub || sc.sub.err === 'offline')) submitScored(d);
+    if (sc && (!sc.sub || sc.sub.err === 'offline')) await submitScored(d);
   }
 }
 
@@ -285,6 +287,11 @@ function drawShotView(now) {
   ctx.stroke();
   drawShotHud(ctx, ui, { day: v.day, hole: v.no, name: h.name, nick: v.nick, bot: v.bot, cupY: h.cup.y });
 }
+function nextIn() {
+  const rem = Math.max(0, 86400000 - ((Date.now() + clockOffset) % 86400000));
+  const m = Math.ceil(rem / 60000), h = Math.floor(m / 60), mm = m % 60;
+  return h > 0 ? h + 'h ' + String(mm).padStart(2, '0') + 'm' : mm + 'm';
+}
 function cardState() {
   const c = card.course, scored = card.mode === 'daily';
   return {
@@ -292,6 +299,7 @@ function cardState() {
     streak: store.streak(today()), nick: store.getNick(),
     copied: performance.now() - copiedAt < 1500 ? copiedMsg : '',
     shareLabel: canShare() ? 'Share' : 'Copy result',
+    nextIn: scored && card.day === today() ? nextIn() : '',
     vsLine: (() => { const rv = rivalFor(card.day); return rv ? vsText(card.strokes.reduce((a, b) => a + b, 0), rv) + ' (' + rv.total + ')' : ''; })(),
     ...rankInfo(card.day, scored),
   };
@@ -381,10 +389,19 @@ function doPractice(day) {
   startRun(day, 'practice');
 }
 
+let archiveCache = null, statsCache = null;
 function archiveDays() {
+  const d = today();
+  if (archiveCache && archiveCache.day === d) return archiveCache.days;
   const out = [];
-  for (let n = today(); n >= 1; n--) out.push({ n, date: dateOfDay(n), best: store.getBest(n), scored: !!store.getScored(n) });
+  for (let n = d; n >= 1; n--) out.push({ n, date: dateOfDay(n), best: store.getBest(n), scored: !!store.getScored(n) });
+  archiveCache = { day: d, days: out };
   return out;
+}
+function cachedStats() {
+  const d = today();
+  if (!statsCache || statsCache.day !== d) statsCache = { day: d, data: store.stats(d, () => PARS) };
+  return statsCache.data;
 }
 const maxScroll = () => Math.max(0, today() * ROW_H - VIEW_H);
 const boardMax = () => Math.max(0, ((board.data && board.data.entries.length) || 0) * BOARD_ROW - BOARD_VIEW);
@@ -501,7 +518,7 @@ function titleState() {
   if (dr && dr.day !== d) n = 'Finishing Day ' + dr.day + ' (counts for that day)';
   else if (!store.storageOk) n = 'Storage is blocked: progress ends when you close this page';
   return {
-    day: d, courseName: c.name, todayLine: line, todayDone: !!sc, streak: store.streak(d), nick: store.getNick(), note: n,
+    day: d, courseName: c.name, todayLine: line, todayDone: !!sc, nextIn: sc ? nextIn() : '', streak: store.streak(d), nick: store.getNick(), note: n,
     playLabel: dr ? 'Continue' : sc ? 'Scorecard' : 'Play',
     practiceLabel: pr && pr.day === d ? 'Practice*' : 'Practice',
     music: isMusicOn(), sfx: isSfxOn(),
@@ -541,7 +558,8 @@ function drawOnce(now) {
     if (sk) ctx.setTransform(K, 0, 0, K, 0, 0);
     if (result && trails) drawTrails(ctx, trails, now - trailsAt);
     const shown = result ? run.idx : run.idx + 1;   // run.idx already advanced once the hole is done
-    drawPlayHud(ctx, ui, { hole: shown, name: hole.name || hole.id, par: hole.par, strokes: sim.strokes, practice: run.mode === 'practice' });
+    const roundDiff = run.strokes.length ? run.strokes.reduce((a, s, i) => a + s - course.holes[i].par, 0) : null;
+    drawPlayHud(ctx, ui, { hole: shown, name: hole.name || hole.id, par: hole.par, strokes: sim.strokes, practice: run.mode === 'practice', roundDiff });
     if (result) {
       const rv = rivalFor(run.day), done = run.idx;   // holes finished so far
       let extra = '';
@@ -563,7 +581,7 @@ function drawOnce(now) {
     else if (screen === 'board') drawBoard(ctx, ui, { ...board, today: today() });
     else if (screen === 'card') drawCard(ctx, ui, cardState());
     else if (screen === 'archive') drawArchive(ctx, ui, { days: archiveDays(), scroll });
-    else if (screen === 'stats') drawStats(ctx, ui, store.stats(today(), () => PARS));
+    else if (screen === 'stats') drawStats(ctx, ui, cachedStats());
   }
 }
 try {

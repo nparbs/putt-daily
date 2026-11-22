@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { handleWeather } from './weather.js';
-import { handlePlayers, DB_FILE, challengeRun, courseFor } from './players.js';
+import { handlePlayers, DB_FILE, challengeRun, courseFor, prewarm, closeDb } from './players.js';
 import { ogImage, iconPng } from './og.js';
 import { dayNumber } from '../shared/daily.js';
 
@@ -167,6 +167,7 @@ async function handle(req, res) {
   if (['/api/run', '/api/board', '/api/trails', '/api/challenge', '/api/shot'].includes(pathname)) {
     const ip = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '?');
     const out = await handlePlayers(req, url, pathname, ip);
+    if (out.invalidateOg) pngCache.delete('c' + out.invalidateOg);
     return send(res, out.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, JSON.stringify(out.body));
   }
 
@@ -242,8 +243,9 @@ async function handle(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  handle(req, res).catch(() => {
-    if (!res.headersSent) notFound(res);
+  handle(req, res).catch((err) => {
+    console.error('request error:', err);
+    if (!res.headersSent) send(res, 500, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Internal server error');
     else res.destroy();
   });
 });
@@ -253,8 +255,19 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+function schedulePrewarm() {
+  const ms = 86400000 - (Date.now() % 86400000) + 1000;
+  const t = setTimeout(() => {
+    try { prewarm(); } catch (err) { console.error('prewarm error:', err); }
+    schedulePrewarm();
+  }, ms);
+  t.unref();
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`putt-daily ${VERSION} listening on http://${HOST}:${PORT}, db ${DB_FILE}`);
+  setImmediate(() => { try { prewarm(); } catch (err) { console.error('prewarm error:', err); } });
+  schedulePrewarm();
 });
 
 let shuttingDown = false;
@@ -262,9 +275,9 @@ function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`${signal} received, shutting down`);
-  const force = setTimeout(() => process.exit(0), 10000);
+  const force = setTimeout(() => { closeDb(); process.exit(0); }, 10000);
   force.unref();
-  server.close(() => process.exit(0));
+  server.close(() => { closeDb(); process.exit(0); });
   server.closeIdleConnections?.();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

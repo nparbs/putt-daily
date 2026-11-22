@@ -83,8 +83,10 @@ test('challenge codes: stable per run, hide the device id, know their owner', as
   const pid = 'd'.repeat(16);
   const a = await post({ day, pid, nick: 'Friend', shots: good });
   assert.match(a.body.code, /^[a-zA-Z0-9]{8}$/);
+  assert.equal(a.invalidateOg, null);
   const b = await post({ day, pid, nick: 'Renamed', shots: good });
   assert.equal(b.body.code, a.body.code);
+  assert.equal(b.invalidateOg, a.body.code);
   const c = await get('/api/challenge?c=' + a.body.code + '&pid=' + 'e'.repeat(16));
   assert.equal(c.status, 200);
   assert.equal(c.body.nick, 'Renamed');        // a later resend can change the name, not the score
@@ -105,6 +107,14 @@ test('shot of the day prefers people over bots', async () => {
     if (humanAce) assert.equal(r.body.ace.bot, false);
   }
   assert.equal((await get('/api/shot?day=0')).status, 400);
+});
+
+test('read-only endpoints reject POST', async () => {
+  for (const p of ['/api/board', '/api/trails?day=' + day + '&hole=1', '/api/challenge?c=abcdefgh', '/api/shot?day=' + day]) {
+    const u = new URL('http://x' + p);
+    const r = await handlePlayers({ method: 'POST' }, u, u.pathname, 'reader');
+    assert.equal(r.status, 405);
+  }
 });
 
 test('link-preview image is a 1200 x 630 PNG', async () => {

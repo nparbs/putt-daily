@@ -66,7 +66,6 @@ export function buildLayer(hole, k = 1, w = wx.current()) {
         for (let i = 0; i < 9; i++) { const h = hash(tx * 13 + i, ty * 5 + i); rect(c, p.sandDot, x + h % 10, y + (h >>> 5) % 10, 1, 1); }
       } else if (ch === 'w') {
         rect(c, ((tx + ty) & 1) ? p.water : p.water2, x, y, T, T);
-        rect(c, p.water, x, y, T, T);
         water.push([tx, ty]);
       } else {
         const stripe = (ty >> 1) & 1;
@@ -231,6 +230,11 @@ function drawBall(ctx, bx, by) {
 }
 
 function drawAim(ctx, bx, by, aim) {
+  if (aim.cancel) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(bx, by, BALL_R + 3.2, 0, TAU); ctx.stroke();
+    return;
+  }
   const len = Math.sqrt(aim.ax * aim.ax + aim.ay * aim.ay);
   const ux = aim.ax / len, uy = aim.ay / len;
   const frac = aim.p / 1000;

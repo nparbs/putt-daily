@@ -24,6 +24,7 @@ export function createInput(canvas, { canAim, onShot, onTap }) {
 
   canvas.addEventListener('pointerdown', e => {
     e.preventDefault();
+    if (e.button === 2) { drag = null; return; }
     const p = pos(e);
     if (canAim()) {
       drag = { id: e.pointerId, sx: p.x, sy: p.y, cx: p.x, cy: p.y };
@@ -42,8 +43,9 @@ export function createInput(canvas, { canAim, onShot, onTap }) {
   };
   canvas.addEventListener('pointerup', e => end(e, false));
   canvas.addEventListener('pointercancel', e => end(e, true));
+  addEventListener('keydown', e => { if (e.key === 'Escape' && drag) drag = null; });
   for (const ev of ['touchstart', 'touchmove', 'gesturestart', 'contextmenu'])
     canvas.addEventListener(ev, e => e.preventDefault(), { passive: false });
 
-  return { aim: () => { const a = compute(); return a && a.active ? a : null; } };
+  return { aim: () => { const a = compute(); return a ? (a.active ? a : { cancel: true, len: a.len }) : null; } };
 }

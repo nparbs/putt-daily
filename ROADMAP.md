@@ -98,14 +98,33 @@ From the research agent's survey of daily games and the code audit. Plain theme 
 - [x] Trails: each hole's random sample is cached for 30 s, so busy days don't re-sort the table per request
 - [x] Rule for deploys: never change generator or physics output for a live day. A test pins days 1, 5 and 9; gate any change on the day number
 
+## v0.8: fixes and quality of life
+
+From the code review (2026-11-22).
+
+- [x] Fix moon weather icon (`destination-out` in `weather.js` cuts a hole through the panel/HUD behind it) and the overwritten `water2` tile pass in `render.js`
+- [x] Fix `retrySubmit()` so today and yesterday don't block each other on the `submitting` flag
+- [x] Invalidate the `/og/c/<code>.png` cache when a player renames their entry, and close SQLite cleanly on shutdown
+- [x] Log unexpected server errors and return 500 instead of swallowing them as 404; restrict read-only `/api/*` endpoints to GET/HEAD
+- [x] Pre-warm today's course and bots on startup (and at UTC rollover) so the first player of the day doesn't hit a cold-start pause
+- [x] Memoize `store.stats()` and `archiveDays()` instead of recomputing them every frame on menu screens; rebuild `shotView.layer` on resize/orientation change
+- [x] Skip dark text drop-shadow on dark-on-light labels (leaderboard medal numbers, stats bar counts) for crisper readability
+- [x] Show running round score vs par in the play HUD (e.g. `E`, `-2`, `+1`) so you always know where your round stands
+- [x] Aiming QoL: clear cancel-zone feedback when drag is under `MIN_DRAG` and right-click / Esc to cancel an aim on desktop
+- [x] Countdown timer to the next daily course (00:00 UTC) on the title and scorecard once today's round is finished
+
 ## Later, not committed
 
 - Windmills, moving gates, tunnels, ice
 - Weekly and all-time boards, hole-in-one counts
+- Hole-by-hole community stats on the scorecard/overlay (today's average strokes and ace rate per hole from `runs.strokes`)
+- Hole picker for practice/archive days so you can jump straight to a specific hole to practice or hunt an ace
 - Private rooms to race friends on today's course
 - Ball and flag skins earned by streaks
 - Streak rewards, golden cup, weekly cup, under-two-minutes mode
 - Streak freeze: one missed day a week doesn't break the streak
+- Export/import backup code for local stats and streaks (no accounts, just a copy-paste transfer between phones)
 - Share one hole's trail as an image after a great shot
 - Milestone badges: first ace, 7-day streak, a full week under par
 - Friends board from shared challenge codes
+- Cosmetic seasonal touches (spring blossoms, autumn leaves, golden hour near sunset from Open-Meteo)

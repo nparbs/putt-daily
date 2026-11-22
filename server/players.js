@@ -114,6 +114,8 @@ function courseFor(day) {
 const parOf = c => c.holes.reduce((a, h) => a + h.par, 0);
 
 export { courseFor };
+export function prewarm(day = dayNumber()) { if (day >= 1) { courseFor(day); ensureBots(day); } }
+export function closeDb() { try { db.close(); } catch (_) {} }
 
 function ensureBots(day) {
   if (q.bots.get(day).n >= BOTS.length) return;
@@ -202,7 +204,7 @@ export async function handlePlayers(req, url, pathname, ip) {
     if (v.err) return { status: 400, body: { error: v.err } };
     ensureBots(v.day);
     let row = q.get.get(v.day, body.pid);
-    let fresh = false;
+    let fresh = false, renamed = false;
     if (!row) {
       q.insert.run(v.day, body.pid, nick, v.total, JSON.stringify(v.strokes), JSON.stringify(body.shots), 0, Date.now());
       row = q.get.get(v.day, body.pid);
@@ -210,10 +212,17 @@ export async function handlePlayers(req, url, pathname, ip) {
     } else if (row.nick !== nick) {
       q.setNick.run(nick, row.id);   // "Change name" after a resend keeps the first score
       row = q.get.get(v.day, body.pid);
+      renamed = true;
     }
     const code = ensureCode(row);
-    return { status: 200, body: { ok: true, fresh, code, strokes: JSON.parse(row.strokes), par: parOf(v.course), ...standing(v.day, row) } };
+    return {
+      status: 200,
+      invalidateOg: renamed ? code : null,
+      body: { ok: true, fresh, code, strokes: JSON.parse(row.strokes), par: parOf(v.course), ...standing(v.day, row) },
+    };
   }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') return { status: 405, body: { error: 'GET only' } };
 
   if (pathname === '/api/board') {
     if (limited(ip, 'read', 240, 60e3)) return { status: 429, body: { error: 'slow down' } };

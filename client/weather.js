@@ -322,9 +322,10 @@ export function drawIcon(ctx, x, y, w = current(), s = 1) {
     ctx.stroke();
   };
   const moon = () => {
-    ctx.fillStyle = '#f3e7b8'; ctx.beginPath(); ctx.arc(0, 0, 3.6, 0, 6.2832); ctx.fill();
-    ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath(); ctx.arc(1.8, -1.2, 3.2, 0, 6.2832); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#f3e7b8'; ctx.beginPath();
+    ctx.arc(0, 0, 3.6, 0.505, 4.602, false);
+    ctx.arc(1.5, -1.0, 3.2, 4.081, 1.029, true);
+    ctx.closePath(); ctx.fill();
   };
   const cloud = (dx = 0, dy = 0, col = '#e6edf2') => {
     ctx.fillStyle = col; ctx.beginPath();

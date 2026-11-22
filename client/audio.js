@@ -185,7 +185,7 @@ export function sfx(name, intensity = 1) {
 // Follows the live weather: birds by day in fair weather, crickets on clear
 // nights, rain hiss when wet, a stronger breeze when windy.
 let ambTimer = null;
-let breezeGain = null, rainGain = null, rainFilter = null;
+let breezeGain = null, rainGain = null;
 let wxAmb = { birds: true, crickets: false, rain: 0, wind: 0.2 };
 
 let lastWx = null;
@@ -216,7 +216,7 @@ function startAmbience() {
     g.gain.value = 0;
     s.connect(hp); hp.connect(lp); lp.connect(g); g.connect(ambBus);
     s.start(0, 0.7);
-    rainGain = g; rainFilter = lp;
+    rainGain = g;
   }
   // breeze
   const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
