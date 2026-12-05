@@ -1,9 +1,10 @@
 // Putt Daily service worker. The server fills in the build hash, so a new
 // deploy installs a fresh cache and drops the old one.
 const CACHE = 'putt-__BUILD__';
+const ASSETS = __ASSETS__;
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.add('/')).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', ...ASSETS])).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -25,6 +26,6 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(e.request).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put('/', copy)); }
       return r;
-    }).catch(() => caches.match('/')));
+    }).catch(() => caches.open(CACHE).then(c => c.match('/'))));
   }
 });

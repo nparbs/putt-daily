@@ -5,17 +5,17 @@
 // (cf-iplatitude / cf-iplongitude, "Add visitor location headers" managed transform).
 // Coordinates are rounded to 0.1 deg before lookup and nothing is logged or stored
 // beyond a short in-memory cache keyed by the rounded cell.
+import { createLimiter } from './ratelimit.js';
+
 const TTL = 15 * 60 * 1000;
 const MAX_CACHE = 5000;
 const cache = new Map();          // "lat,lon" -> { at, data } | { at, pending }
-const buckets = new Map();        // ip -> { n, reset }
+const limiter = createLimiter({ maxEntries: 20000, sweepMs: 60_000 });
+
+const trustCf = () => process.env.TRUST_CLOUDFLARE === '1';
 
 function rateOk(ip) {
-  const now = Date.now();
-  let b = buckets.get(ip);
-  if (!b || now > b.reset) { b = { n: 0, reset: now + 60_000 }; buckets.set(ip, b); }
-  if (buckets.size > 20000) for (const [k, v] of buckets) if (now > v.reset) buckets.delete(k);
-  return ++b.n <= 20;
+  return !limiter.hit(ip, 20, 60_000);
 }
 
 function kindOf(code) {
@@ -68,9 +68,10 @@ async function lookup(lat, lon) {
 }
 
 export async function handleWeather(req, url) {
-  const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '?';
+  const cf = trustCf();
+  const ip = (cf && req.headers['cf-connecting-ip']) || req.socket.remoteAddress || '?';
   let lat = num(url.searchParams.get('lat')), lon = num(url.searchParams.get('lon')), src = 'gps';
-  if (lat == null || lon == null) {
+  if ((lat == null || lon == null) && cf) {
     lat = num(req.headers['cf-iplatitude']); lon = num(req.headers['cf-iplongitude']); src = 'ip';
   }
   if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return { status: 200, body: { kind: 'clear', src: 'none' } };
@@ -79,8 +80,10 @@ export async function handleWeather(req, url) {
     const data = await lookup(r1(lat), r1(lon));
     return { status: 200, body: { ...data, src } };
   } catch (e) {
-    // Short reason only (no coordinates), so a failing upstream can be diagnosed from outside.
-    const why = String((e && e.cause && (e.cause.code || e.cause.message)) || (e && (e.name === 'TimeoutError' ? 'timeout' : e.message)) || 'error').slice(0, 60);
+    console.error('weather error:', e && e.name, e && e.message, (e && e.cause && e.cause.code) || '');
+    const why = (e && e.name === 'TimeoutError') ? 'timeout'
+      : (e && typeof e.message === 'string' && e.message.startsWith('upstream ')) ? 'upstream'
+      : 'unavailable';
     return { status: 200, body: { kind: 'clear', src: 'none', err: why } };
   }
 }

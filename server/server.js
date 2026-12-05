@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { handleWeather } from './weather.js';
 import { handlePlayers, DB_FILE, challengeRun, courseFor, prewarm, closeDb } from './players.js';
 import { ogImage, iconPng } from './og.js';
+import { createLimiter } from './ratelimit.js';
 import { dayNumber } from '../shared/daily.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,8 @@ const sharedDir = path.join(root, 'shared');
 const PORT = Number(process.env.PORT) || 8795;
 const SITE = process.env.SITE || 'https://putt.parbs.online';
 const HOST = '0.0.0.0';
+const trustCf = () => process.env.TRUST_CLOUDFLARE === '1';
+const clientIp = (req) => String((trustCf() && req.headers['cf-connecting-ip']) || req.socket.remoteAddress || '?');
 
 function readVersion() {
   try {
@@ -41,6 +44,20 @@ function hashDirs(dirs) {
   return h.digest('hex').slice(0, 12);
 }
 const BUILD = hashDirs([clientDir, sharedDir]);
+function buildAssets(build) {
+  const out = [];
+  const walk = (base, prefix, d = base) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(base, prefix, f);
+      else if (e.name !== 'index.html') out.push(`/v/${build}/${prefix}/${path.relative(base, f).split(path.sep).join('/')}`);
+    }
+  };
+  walk(clientDir, 'c');
+  walk(sharedDir, 'shared');
+  return out;
+}
+const ASSETS = buildAssets(BUILD);
 const INDEX_HTML = fs.readFileSync(path.join(clientDir, 'index.html'), 'utf8')
   .replace(/(src|href)="(?![a-z]+:|\/)([^"]+\.(?:js|css))"/g, `$1="/v/${BUILD}/c/$2"`);
 
@@ -56,7 +73,7 @@ function indexFor(url) {
   let img = SITE + '/og/' + day + '.png', page = SITE + '/';
   const code = url.searchParams.get('vs');
   const ch = challengeRun(code);
-  if (ch && ch.day <= day) {
+  if (ch && ch.day >= 1 && ch.day <= day) {
     title = ch.nick + ' shot ' + ch.total + ' (' + fmtDiff(ch.diff) + ') on Putt Daily #' + ch.day;
     desc = 'Can you beat it? Play the same nine holes and see their shots after each one.';
     img = SITE + '/og/c/' + code + '.png';
@@ -72,17 +89,23 @@ function indexFor(url) {
   return INDEX_HTML.replace('<title>Putt Daily</title>', `<title>${esc(title)}</title>\n${meta}`);
 }
 
-// Generated PNGs kept in memory: a day's image never changes, nor does a
-// challenge's, since a run can't be edited.
+// Generated PNGs kept in memory (LRU): a day's image never changes, nor does a
+// challenge's, since a run can't be edited (renames invalidate the cache key).
 const pngCache = new Map();
-function cachedPng(key, make) {
-  if (!pngCache.has(key)) {
-    const v = make();
-    if (!v) return null;
+const ogLimiter = createLimiter({ maxEntries: 20000, sweepMs: 60_000 });
+async function cachedPng(key, make) {
+  if (pngCache.has(key)) {
+    const v = pngCache.get(key);
+    pngCache.delete(key);
     pngCache.set(key, v);
-    if (pngCache.size > 200) pngCache.delete(pngCache.keys().next().value);
+    return v;
   }
-  return pngCache.get(key);
+  const v = await make();
+  if (!v) return null;
+  pngCache.delete(key);
+  pngCache.set(key, v);
+  if (pngCache.size > 200) pngCache.delete(pngCache.keys().next().value);
+  return v;
 }
 
 const MANIFEST = JSON.stringify({
@@ -94,7 +117,9 @@ const MANIFEST = JSON.stringify({
   ],
 });
 // Service worker: the page and this build's assets work offline; the API stays online-only.
-const SW = fs.readFileSync(path.join(here, 'sw.js'), 'utf8').replace('__BUILD__', BUILD);
+const SW = fs.readFileSync(path.join(here, 'sw.js'), 'utf8')
+  .replace('__BUILD__', BUILD)
+  .replace('__ASSETS__', JSON.stringify(ASSETS));
 const ICONS = { '/icon-192.png': 192, '/icon-512.png': 512, '/apple-touch-icon.png': 180, '/favicon.png': 64 };
 const pngHeaders = buf => ({ 'Content-Type': 'image/png', 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400' });
 
@@ -111,9 +136,10 @@ const CONTENT_TYPES = {
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'",
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
 function send(res, status, headers, body) {
@@ -133,7 +159,7 @@ function resolveSafe(baseDir, relPath) {
   return full;
 }
 
-async function serveFile(req, res, filePath, immutable = false) {
+async function serveFile(req, res, filePath, cacheControl = null) {
   let target = filePath;
   let stat = await fs.promises.stat(target).catch(() => null);
   if (stat && stat.isDirectory()) {
@@ -143,10 +169,11 @@ async function serveFile(req, res, filePath, immutable = false) {
   if (!stat || !stat.isFile()) return notFound(res);
 
   const ext = path.extname(target).toLowerCase();
+  const cc = cacheControl === 'no-store' ? 'no-store' : ext === '.html' ? 'no-cache' : (cacheControl || 'public, max-age=300');
   const headers = {
     'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
     'Content-Length': stat.size,
-    'Cache-Control': ext === '.html' ? 'no-cache' : immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
+    'Cache-Control': cc,
   };
   res.writeHead(200, { ...SECURITY_HEADERS, ...headers });
   if (req.method === 'HEAD') return res.end();
@@ -156,19 +183,26 @@ async function serveFile(req, res, filePath, immutable = false) {
 }
 
 async function handle(req, res) {
-  const url = new URL(req.url || '/', 'http://localhost');
+  let url;
+  try {
+    url = new URL(req.url || '/', 'http://localhost');
+  } catch {
+    return send(res, 400, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Bad request');
+  }
   let pathname;
   try {
     pathname = decodeURIComponent(url.pathname);
   } catch {
-    return notFound(res);
+    return send(res, 400, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Bad request');
   }
 
   if (['/api/run', '/api/board', '/api/trails', '/api/challenge', '/api/shot'].includes(pathname)) {
-    const ip = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '?');
+    const ip = clientIp(req);
     const out = await handlePlayers(req, url, pathname, ip);
     if (out.invalidateOg) pngCache.delete('c' + out.invalidateOg);
-    return send(res, out.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, JSON.stringify(out.body));
+    const hdrs = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+    if (out.status === 413) hdrs.Connection = 'close';
+    return send(res, out.status, hdrs, JSON.stringify(out.body));
   }
 
   if (req.method !== 'GET' && req.method !== 'HEAD') return notFound(res);
@@ -197,21 +231,24 @@ async function handle(req, res) {
 
   const og = /^\/og\/(?:(\d{1,5})|c\/([a-zA-Z0-9]{8}))\.png$/.exec(pathname);
   if (og) {
+    if (ogLimiter.hit(clientIp(req), 30, 60_000)) {
+      return send(res, 429, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, 'Too many requests');
+    }
     let buf = null;
     if (og[1]) {
       const day = Number(og[1]);
-      if (day >= 1 && day <= dayNumber()) buf = cachedPng('d' + day, () => ogImage(courseFor(day)));
+      if (day >= 1 && day <= dayNumber()) buf = await cachedPng('d' + day, () => ogImage(courseFor(day)));
     } else {
-      buf = cachedPng('c' + og[2], () => {
+      buf = await cachedPng('c' + og[2], () => {
         const ch = challengeRun(og[2]);
-        return ch && ch.day <= dayNumber() ? ogImage(courseFor(ch.day), ch) : null;
+        return ch && ch.day >= 1 && ch.day <= dayNumber() ? ogImage(courseFor(ch.day), ch) : null;
       });
     }
     if (!buf) return notFound(res);
     return send(res, 200, pngHeaders(buf), req.method === 'HEAD' ? undefined : buf);
   }
   if (ICONS[pathname]) {
-    const buf = cachedPng('i' + ICONS[pathname], () => iconPng(ICONS[pathname]));
+    const buf = await cachedPng('i' + ICONS[pathname], () => iconPng(ICONS[pathname]));
     return send(res, 200, pngHeaders(buf), req.method === 'HEAD' ? undefined : buf);
   }
   if (pathname === '/manifest.webmanifest') {
@@ -222,11 +259,11 @@ async function handle(req, res) {
   }
 
   // /v/<hash>/c/* -> client, /v/<hash>/shared/* -> shared (relative imports keep working).
-  const vm = /^\/v\/[0-9a-f]{6,64}\/(c|shared)\/(.+)$/.exec(pathname);
+  const vm = /^\/v\/([0-9a-f]{6,64})\/(c|shared)\/(.+)$/.exec(pathname);
   if (vm) {
-    const full = resolveSafe(vm[1] === 'c' ? clientDir : sharedDir, vm[2]);
+    const full = resolveSafe(vm[2] === 'c' ? clientDir : sharedDir, vm[3]);
     if (!full) return notFound(res);
-    return serveFile(req, res, full, true);
+    return serveFile(req, res, full, vm[1] === BUILD ? 'public, max-age=31536000, immutable' : 'no-store');
   }
 
   if (pathname === '/shared' || pathname.startsWith('/shared/')) {
@@ -249,6 +286,8 @@ const server = http.createServer((req, res) => {
     else res.destroy();
   });
 });
+server.requestTimeout = 15_000;
+server.headersTimeout = 10_000;
 
 server.on('error', (err) => {
   console.error('server error:', err);

@@ -10,7 +10,10 @@ services:
       - putt-data:/data
     environment:
       DATA_DIR: /data
+      TRUST_CLOUDFLARE: "1"
     read_only: true
+    tmpfs:
+      - /tmp
     cap_drop:
       - ALL
     security_opt:

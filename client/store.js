@@ -21,10 +21,12 @@ export function validNick(s) { return typeof s === 'string' && NICK_RE.test(s.tr
 export function getNick() { const n = get(KEYS.nick, ''); return validNick(n) ? n : ''; }
 export function setNick(n) { set(KEYS.nick, n.trim()); }
 
-function days() { const d = get(KEYS.days, {}); return d && typeof d === 'object' ? d : {}; }
-export function getDay(n) { return days()[n] || null; }
-export function getScored(n) { const d = getDay(n); return d && d.sc ? d.sc : null; }   // { s:[9], t, p }
-export function getBest(n) { const d = getDay(n); return d && d.b ? { t: d.b, p: d.bp } : null; }
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function days() { const d = get(KEYS.days, {}); return isObj(d) ? d : {}; }
+export function getDay(n) { const d = days()[n]; return isObj(d) ? d : null; }
+export function getScored(n) { const d = getDay(n); return d && isObj(d.sc) && Array.isArray(d.sc.s) && d.sc.s.length === 9 ? d.sc : null; }   // { s:[9], t, p }
+export function getBest(n) { const d = getDay(n); return d && Number.isFinite(d.b) && Number.isFinite(d.bp) ? { t: d.b, p: d.bp } : null; }
 
 // Random device id: the server keeps one scored run per id per day. No account.
 export function pid() {
@@ -42,10 +44,10 @@ export function pid() {
 // (re)sent to the leaderboard.
 export function recordRun(day, mode, strokes, parTotal, holes) {
   const all = days();
-  const d = all[day] || {};
+  const d = isObj(all[day]) ? all[day] : {};
   const t = strokes.reduce((a, b) => a + b, 0);
-  if (mode === 'daily' && !d.sc) d.sc = { s: strokes.slice(), t, p: parTotal, h: holes || null, sub: null };
-  if (!d.b || t < d.b) { d.b = t; d.bp = parTotal; }
+  if (mode === 'daily' && !isObj(d.sc)) d.sc = { s: strokes.slice(), t, p: parTotal, h: holes || null, sub: null };
+  if (!Number.isFinite(d.b) || t < d.b) { d.b = t; d.bp = parTotal; }
   all[day] = d;
   set(KEYS.days, all);
 }
@@ -53,7 +55,7 @@ export function recordRun(day, mode, strokes, parTotal, holes) {
 // Leaderboard result for the scored run: { rank, of, humans, better } or { err }.
 export function setSubmit(day, sub) {
   const all = days();
-  if (!all[day] || !all[day].sc) return;
+  if (!isObj(all[day]) || !isObj(all[day].sc)) return;
   all[day].sc.sub = sub;
   set(KEYS.days, all);
 }
@@ -67,16 +69,17 @@ export function streak(today) {
 }
 
 // In-progress runs: slot 'daily' or 'practice'. { day, mode, idx, strokes, shots }
+function runs() { const r = get(KEYS.runs, {}); return isObj(r) ? r : {}; }
 function okRun(r) {
-  return r && Number.isInteger(r.day) && r.day >= 1 && Number.isInteger(r.idx) && r.idx >= 0 && r.idx < 9 &&
+  return isObj(r) && Number.isInteger(r.day) && r.day >= 1 && Number.isInteger(r.idx) && r.idx >= 0 && r.idx < 9 &&
     Array.isArray(r.strokes) && r.strokes.length === r.idx && Array.isArray(r.shots);
 }
 export function loadRun(slot) {
-  const r = (get(KEYS.runs, {}) || {})[slot];
+  const r = runs()[slot];
   return okRun(r) ? r : null;
 }
 export function saveRun(slot, run) {
-  const all = get(KEYS.runs, {}) || {};
+  const all = runs();
   if (run) all[slot] = run; else delete all[slot];
   set(KEYS.runs, all);
 }
@@ -84,7 +87,7 @@ export function saveRun(slot, run) {
 // A friend's shared run to play against: { code, day, nick, total, par, diff, strokes, shots }.
 export function getRival() {
   const r = get('pd.rival', null);
-  return r && Number.isInteger(r.day) && Array.isArray(r.shots) && r.shots.length === 9 && Array.isArray(r.strokes) ? r : null;
+  return isObj(r) && Number.isInteger(r.day) && Array.isArray(r.shots) && r.shots.length === 9 && Array.isArray(r.strokes) && r.strokes.length === 9 ? r : null;
 }
 export function setRival(r) { set('pd.rival', r || null); }
 
@@ -100,7 +103,7 @@ export function stats(today, pars) {
   const out = { played: 0, sumDiff: 0, best: null, bestDay: 0, streak: streak(today), longest: 0,
     holes: { ace: 0, under: 0, par: 0, bogey: 0, worse: 0 }, dist: new Array(9).fill(0) };
   let run = 0, prev = -1;
-  const scored = Object.keys(all).map(Number).filter(n => all[n] && all[n].sc).sort((a, b) => a - b);
+  const scored = Object.keys(all).map(Number).filter(n => Number.isInteger(n) && n >= 1 && isObj(all[n]) && isObj(all[n].sc) && Array.isArray(all[n].sc.s) && all[n].sc.s.length === 9).sort((a, b) => a - b);
   for (const n of scored) {
     const sc = all[n].sc, d = sc.t - sc.p;
     out.played++; out.sumDiff += d;

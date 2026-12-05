@@ -118,9 +118,103 @@ test('read-only endpoints reject POST', async () => {
 });
 
 test('link-preview image is a 1200 x 630 PNG', async () => {
-  const { ogImage } = await import('../server/og.js');
-  const buf = ogImage(course, { nick: 'Sam', total: 30, diff: 4 });
+  const { ogImage, iconPng } = await import('../server/og.js');
+  const buf = await ogImage(course, { nick: 'Sam', total: 30, diff: 4 });
   assert.deepEqual([...buf.subarray(0, 4)], [137, 80, 78, 71]);
   assert.equal(buf.readUInt32BE(16), 1200);
   assert.equal(buf.readUInt32BE(20), 630);
+  const icon = await iconPng(64);
+  assert.deepEqual([...icon.subarray(0, 4)], [137, 80, 78, 71]);
+  assert.equal(icon.readUInt32BE(16), 64);
+  assert.equal(icon.readUInt32BE(20), 64);
+});
+
+test('day 0 is rejected and oversized POST returns 413 without destroying socket', async () => {
+  const pid = 'f'.repeat(16);
+  assert.equal((await post({ day: 0, pid, nick: 'Zero', shots: good })).body.error, 'day');
+
+  let destroyed = false;
+  const listeners = {};
+  const bigReq = {
+    method: 'POST',
+    on(ev, fn) { listeners[ev] = fn; return bigReq; },
+    destroy() { destroyed = true; },
+  };
+  setImmediate(() => {
+    listeners.data?.(Buffer.alloc(20000, 'a'));
+    listeners.end?.();
+  });
+  const r = await handlePlayers(bigReq, new URL('http://x/api/run'), '/api/run', 'big-ip');
+  assert.equal(r.status, 413);
+  assert.equal(r.body.error, 'too big');
+  assert.equal(destroyed, false);
+});
+
+test('GET /api/shot seeds bots on an unseeded day and aceCache invalidates on rename', async () => {
+  // Find a historical day <= today where bots have not been seeded yet.
+  const prevDay = day > 1 ? day - 1 : day;
+  const shotBefore = await get('/api/shot?day=' + prevDay);
+  assert.equal(shotBefore.status, 200);
+  // Board should now already have bots seeded (even if no human played prevDay).
+  const board = await get('/api/board?day=' + prevDay);
+  assert.equal(board.status, 200);
+  assert.ok(board.body.entries.some(x => x.bot));
+
+  // If a human currently holds shot of the day on `day`, renaming them updates /api/shot immediately.
+  const curShot = await get('/api/shot?day=' + day);
+  if (curShot.body.ace && !curShot.body.ace.bot) {
+    const holder = curShot.body.ace.nick;
+    const pid = holder === 'Tester' ? 'a'.repeat(16) : holder === 'Pal' ? 'b'.repeat(16) : 'd'.repeat(16);
+    await post({ day, pid, nick: 'AceRenamed', shots: good });
+    const after = await get('/api/shot?day=' + day);
+    assert.equal(after.body.ace.nick, 'AceRenamed');
+  }
+});
+
+test('shared botFields produces bit-identical bot rounds', async () => {
+  const { botFields, BOTS } = await import('../shared/bot.js');
+  const fields = botFields(course);
+  for (let i = 0; i < BOTS.length; i++) {
+    assert.deepEqual(botRound(course, i, fields), botRound(course, i));
+  }
+});
+
+test('bounded rate limiter enforces cap, LRU retention, window reset and sweep', async () => {
+  const { createLimiter } = await import('../server/ratelimit.js');
+  const lim = createLimiter({ maxEntries: 3, sweepMs: 0 });
+  assert.equal(lim.hit('a', 2, 1000, 0), false);
+  assert.equal(lim.hit('b', 2, 1000, 0), false);
+  assert.equal(lim.hit('c', 2, 1000, 0), false);
+  assert.equal(lim.size, 3);
+  // Refresh 'a' so 'b' becomes LRU
+  assert.equal(lim.hit('a', 2, 1000, 100), false);
+  assert.equal(lim.hit('a', 2, 1000, 200), true);
+  // Inserting 'd' evicts 'b', keeping 'a' and 'c' and capping size at 3
+  assert.equal(lim.hit('d', 2, 1000, 300), false);
+  assert.equal(lim.size, 3);
+  assert.equal(lim.hit('a', 2, 1000, 400), true);   // 'a' still limited
+  assert.equal(lim.hit('b', 2, 1000, 400), false);  // 'b' was evicted -> fresh
+  assert.equal(lim.size, 3);
+  // Window expiry resets counter and sweep clears expired entries
+  assert.equal(lim.hit('a', 2, 1000, 1001), false);
+  lim.sweep(2500);
+  assert.equal(lim.size, 0);
+});
+
+test('weather ignores cf-* headers unless TRUST_CLOUDFLARE=1', async () => {
+  const { handleWeather } = await import('../server/weather.js');
+  const prev = process.env.TRUST_CLOUDFLARE;
+  delete process.env.TRUST_CLOUDFLARE;
+  try {
+    const req = {
+      headers: { 'cf-connecting-ip': '1.2.3.4', 'cf-iplatitude': '41.8', 'cf-iplongitude': '-87.6' },
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    const r = await handleWeather(req, new URL('http://x/api/weather'));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.src, 'none');
+  } finally {
+    if (prev === undefined) delete process.env.TRUST_CLOUDFLARE;
+    else process.env.TRUST_CLOUDFLARE = prev;
+  }
 });

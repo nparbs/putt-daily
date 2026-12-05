@@ -29,12 +29,22 @@ function applyGains() {
   ambBus.gain.setTargetAtTime(sfxOn ? 1 : 0, t, 0.3);
 }
 
-export function setMusicOn(v) { musicOn = !!v; saveFlag(LS_MUSIC, musicOn); applyGains(); }
+export function setMusicOn(v) {
+  musicOn = !!v;
+  saveFlag(LS_MUSIC, musicOn);
+  applyGains();
+  if (!musicOn) {
+    if (schedTimer) { clearTimeout(schedTimer); schedTimer = null; }
+  } else if (ctx && wantTrack >= 0 && !schedTimer) {
+    if (!cur) startScheduler();
+    else { nextTime = ctx.currentTime + 0.05; pump(); }
+  }
+}
 export function setSfxOn(v) { sfxOn = !!v; saveFlag(LS_SFX, sfxOn); applyGains(); }
 
 export function unlockAudio() {
   try {
-    if (unlocked) { if (ctx && ctx.state !== 'running' && !document.hidden) ctx.resume(); return; }
+    if (unlocked) { if (ctx && ctx.state !== 'running' && !document.hidden) ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     ctx = new AC();
@@ -47,7 +57,7 @@ export function unlockAudio() {
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     unlocked = true;
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     applyGains();
     startAmbience();
     if (wantTrack >= 0) startScheduler();
@@ -57,7 +67,8 @@ export function unlockAudio() {
 document.addEventListener('visibilitychange', () => {
   try {
     if (!ctx) return;
-    if (document.hidden) ctx.suspend(); else ctx.resume();
+    if (document.hidden) ctx.suspend().catch(() => {});
+    else ctx.resume().catch(() => {});
   } catch (e) { /* ignore */ }
 });
 
@@ -354,7 +365,7 @@ function playStep(tr, st, t, spb) {
 
 function pump() {
   schedTimer = null;
-  if (!ctx || !cur || wantTrack < 0) return;
+  if (!ctx || !cur || wantTrack < 0 || !musicOn) return;
   if (ctx.state === 'running') {
     const spb = 60 / cur.tr.bpm / 2;
     if (nextTime < ctx.currentTime) nextTime = ctx.currentTime + 0.05;
@@ -369,12 +380,12 @@ function pump() {
 
 function startScheduler() {
   if (!ctx) return;
-  if (schedTimer) clearTimeout(schedTimer);
+  if (schedTimer) { clearTimeout(schedTimer); schedTimer = null; }
   const tr = TRACKS[wantTrack];
   cur = { tr, steps: buildTrack(tr) };
   stepIdx = 0;
   nextTime = ctx.currentTime + 0.1;
-  pump();
+  if (musicOn) pump();
 }
 
 export function startMusic(dayNumber) {

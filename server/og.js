@@ -2,6 +2,9 @@
 // the tile map, plus the title, day and course name in a small pixel font.
 // No dependencies: a tiny RGB raster and PNG encoder on node:zlib.
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
+
+const deflate = promisify(zlib.deflate);
 
 const IW = 1200, IH = 630;
 
@@ -72,7 +75,7 @@ function raster(w, h) {
   return { w, h, px, put, rect, disc, line, text, textWidth };
 }
 
-function png(w, h, rgb) {
+async function png(w, h, rgb) {
   const raw = Buffer.alloc((w * 3 + 1) * h);
   for (let y = 0; y < h; y++) {
     raw[y * (w * 3 + 1)] = 0;
@@ -87,9 +90,10 @@ function png(w, h, rgb) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
   ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const idat = await deflate(raw, { level: 6 });
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0)),
+    chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0)),
   ]);
 }
 
@@ -154,7 +158,7 @@ function wrap(r, s, sc, maxW) {
 }
 
 /** PNG for a course; `challenge` = { nick, total, diff } adds a "beat this" line. */
-export function ogImage(course, challenge = null) {
+export async function ogImage(course, challenge = null) {
   const r = raster(IW, IH);
   r.rect(0, 0, IW, IH, C.bg);
   for (let i = 0; i < 1400; i++) { const h = Math.imul(i + 1, 2654435761) >>> 0; r.rect(h % IW, (h >>> 11) % IH, 3, 3, C.roughDark, 0.5); }
@@ -183,7 +187,7 @@ export function ogImage(course, challenge = null) {
 }
 
 /** Square app icon: a flag in a cup on green, with a white ball. */
-export function iconPng(size) {
+export async function iconPng(size) {
   const r = raster(size, size), u = size / 32;
   r.rect(0, 0, size, size, C.bg);
   r.disc(size / 2, size / 2, size * 0.44, C.felt);

@@ -14,8 +14,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { generateCourse, dayNumber } from '../shared/daily.js';
 import { replayRun, validShot, STROKE_LIMIT } from '../shared/physics.js';
-import { botRound, BOTS } from '../shared/bot.js';
+import { botRound, botFields, BOTS } from '../shared/bot.js';
 import { cleanNick } from './names.js';
+import { createLimiter } from './ratelimit.js';
 
 const DATA_DIR = process.env.DATA_DIR || path.resolve('data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -24,6 +25,7 @@ const db = new DatabaseSync(DB_FILE);
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA busy_timeout = 3000;
+  PRAGMA temp_store = MEMORY;
   CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
     day INTEGER NOT NULL,
@@ -102,14 +104,19 @@ function shotOfDay(day) {
 // Bots fill the board only while fewer than this many people have played.
 const QUIET = 10;
 
-// ---- course cache
+// ---- course cache (LRU)
 const courses = new Map();
 function courseFor(day) {
-  if (!courses.has(day)) {
-    courses.set(day, generateCourse(day));
-    if (courses.size > 64) courses.delete(courses.keys().next().value);
+  if (courses.has(day)) {
+    const c = courses.get(day);
+    courses.delete(day);
+    courses.set(day, c);
+    return c;
   }
-  return courses.get(day);
+  const c = generateCourse(day);
+  courses.set(day, c);
+  if (courses.size > 64) courses.delete(courses.keys().next().value);
+  return c;
 }
 const parOf = c => c.holes.reduce((a, h) => a + h.par, 0);
 
@@ -120,10 +127,11 @@ export function closeDb() { try { db.close(); } catch (_) {} }
 function ensureBots(day) {
   if (q.bots.get(day).n >= BOTS.length) return;
   const c = courseFor(day);
+  const fields = botFields(c);
   // Bots "finish" through the day, after any real player with the same total.
   const base = Date.parse(c.date + 'T00:00:00Z');
   for (let i = 0; i < BOTS.length; i++) {
-    const r = botRound(c, i);
+    const r = botRound(c, i, fields);
     const strokes = r.shots.map((s, k) => replayRun(c.holes[k], s).strokes);
     try {
       q.insert.run(day, 'bot:' + i, r.name, strokes.reduce((a, b) => a + b, 0), JSON.stringify(strokes), JSON.stringify(r.shots), 1, base + (i + 1) * 3600e3);
@@ -142,14 +150,10 @@ function standing(day, row) {
   return { rank, of: humans + (bots ? BOTS.length : 0), humans, better, total: row.total };
 }
 
-// ---- rate limits (per IP, in memory)
-const hits = new Map();
+// ---- rate limits (per IP, bounded in memory)
+const limiter = createLimiter({ maxEntries: 50000, sweepMs: 60_000 });
 function limited(ip, key, max, windowMs) {
-  const k = key + '|' + ip, now = Date.now();
-  let b = hits.get(k);
-  if (!b || now > b.reset) { b = { n: 0, reset: now + windowMs }; hits.set(k, b); }
-  if (hits.size > 50000) for (const [kk, v] of hits) if (now > v.reset) hits.delete(kk);
-  return ++b.n > max;
+  return limiter.hit(key + '|' + ip, max, windowMs);
 }
 
 const PID_RE = /^[a-f0-9]{16,32}$/;
@@ -157,7 +161,7 @@ const PID_RE = /^[a-f0-9]{16,32}$/;
 function checkRun(body) {
   const today = dayNumber();
   const day = body && body.day;
-  if (!Number.isInteger(day) || day < today - 1 || day > today) return { err: 'day' };
+  if (!Number.isInteger(day) || day < Math.max(1, today - 1) || day > today) return { err: 'day' };
   if (typeof body.pid !== 'string' || !PID_RE.test(body.pid)) return { err: 'pid' };
   if (!Array.isArray(body.shots) || body.shots.length !== 9) return { err: 'shots' };
   const c = courseFor(day);
@@ -182,10 +186,24 @@ function checkRun(body) {
 
 function readBody(req, limit = 16384) {
   return new Promise((resolve, reject) => {
-    let size = 0; const chunks = [];
-    req.on('data', d => { size += d.length; if (size > limit) { reject(new Error('too big')); req.destroy(); } else chunks.push(d); });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    let size = 0, over = false;
+    const chunks = [];
+    req.on('data', d => {
+      size += d.length;
+      if (size > limit) {
+        if (!over) {
+          over = true;
+          chunks.length = 0;
+          const err = new Error('too big');
+          err.code = 'TOO_BIG';
+          reject(err);
+        }
+        return;
+      }
+      if (!over) chunks.push(d);
+    });
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks).toString('utf8')); });
+    req.on('error', err => { if (!over) reject(err); });
   });
 }
 
@@ -197,7 +215,10 @@ export async function handlePlayers(req, url, pathname, ip) {
     if (req.method !== 'POST') return { status: 405, body: { error: 'POST only' } };
     if (limited(ip, 'run', 12, 10 * 60e3)) return { status: 429, body: { error: 'slow down' } };
     let body;
-    try { body = JSON.parse(await readBody(req)); } catch { return { status: 400, body: { error: 'bad json' } }; }
+    try { body = JSON.parse(await readBody(req)); } catch (e) {
+      if (e && e.code === 'TOO_BIG') return { status: 413, body: { error: 'too big' } };
+      return { status: 400, body: { error: 'bad json' } };
+    }
     const nick = cleanNick(body && body.nick);
     if (!nick) return { status: 400, body: { error: 'name' } };
     const v = checkRun(body);
@@ -209,10 +230,12 @@ export async function handlePlayers(req, url, pathname, ip) {
       q.insert.run(v.day, body.pid, nick, v.total, JSON.stringify(v.strokes), JSON.stringify(body.shots), 0, Date.now());
       row = q.get.get(v.day, body.pid);
       fresh = true;
+      if (v.strokes.includes(1)) aceCache.delete(v.day);
     } else if (row.nick !== nick) {
       q.setNick.run(nick, row.id);   // "Change name" after a resend keeps the first score
       row = q.get.get(v.day, body.pid);
       renamed = true;
+      aceCache.delete(v.day);
     }
     const code = ensureCode(row);
     return {
@@ -267,7 +290,7 @@ export async function handlePlayers(req, url, pathname, ip) {
   if (pathname === '/api/challenge') {
     if (limited(ip, 'read', 240, 60e3)) return { status: 429, body: { error: 'slow down' } };
     const ch = challengeRun(url.searchParams.get('c'));
-    if (!ch || ch.day > dayNumber()) return { status: 404, body: { error: 'not found' } };
+    if (!ch || ch.day < 1 || ch.day > dayNumber()) return { status: 404, body: { error: 'not found' } };
     const pid = url.searchParams.get('pid') || '';
     const { pid: owner, ...pub } = ch;
     return { status: 200, body: { ...pub, self: !!pid && pid === owner } };
@@ -277,6 +300,7 @@ export async function handlePlayers(req, url, pathname, ip) {
     if (limited(ip, 'read', 240, 60e3)) return { status: 429, body: { error: 'slow down' } };
     const day = intParam(url, 'day');
     if (day == null || day < 1 || day > dayNumber()) return { status: 400, body: { error: 'day' } };
+    ensureBots(day);
     return { status: 200, body: { day, ace: shotOfDay(day) } };
   }
   return null;

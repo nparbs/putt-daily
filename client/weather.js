@@ -10,6 +10,7 @@ const LS_MODE = 'pd.wx.mode';     // 'live' | 'off' | a preview kind
 const LS_GPS = 'pd.wx.gps';       // { lat, lon } rounded, only after the player taps "Use my location"
 const LS_LAST = 'pd.wx.last';     // last live reading, for an instant start
 const TTL = 15 * 60 * 1000;
+const RETRY_MS = 30 * 1000;
 
 export const KINDS = ['clear', 'partly', 'cloudy', 'fog', 'drizzle', 'rain', 'heavy', 'snow', 'storm'];
 export const PREVIEWS = ['clear', 'night', 'partly', 'cloudy', 'fog', 'rain', 'heavy', 'snow', 'storm', 'windy'];
@@ -27,22 +28,30 @@ function fallback() {
   return { kind: 'clear', night: localNight(), tempC: null, windKmh: 6, windDir: 250, src: 'none' };
 }
 
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const validMode = (m) => m === 'live' || m === 'off' || PREVIEWS.includes(m);
+function getGps() {
+  const g = lsGet(LS_GPS, null);
+  return isObj(g) && Number.isFinite(g.lat) && Number.isFinite(g.lon) ? g : null;
+}
+
 let mode = lsGet(LS_MODE, 'live');
+if (!validMode(mode)) mode = 'live';
 let live = null;
-let fetchedAt = 0, inflight = false;
+let fetchedAt = 0, retryAt = 0, inflight = false;
 {
   const last = lsGet(LS_LAST, null);
-  if (last && last.w && Date.now() - last.at < 3 * 3600 * 1000) live = last.w;
+  if (isObj(last) && isObj(last.w) && KINDS.includes(last.w.kind) && Number.isFinite(last.at) && Date.now() - last.at < 3 * 3600 * 1000) live = last.w;
 }
 // ?wx=rain in the URL forces a look for testing.
 try {
   const q = new URLSearchParams(location.search).get('wx') || new URLSearchParams(location.hash.slice(1)).get('wx');
-  if (q && (PREVIEWS.includes(q) || q === 'live' || q === 'off')) mode = q;
+  if (q && validMode(q)) mode = q;
 } catch (_) {}
 
 export function getMode() { return mode; }
-export function setMode(m) { mode = m; lsSet(LS_MODE, m); resetParticles(); }
-export function hasGps() { return !!lsGet(LS_GPS, null); }
+export function setMode(m) { if (!validMode(m)) return; mode = m; lsSet(LS_MODE, m); resetParticles(); }
+export function hasGps() { return !!getGps(); }
 export function liveSource() { return live ? live.src : 'none'; }
 
 function preview(kind) {
@@ -75,25 +84,34 @@ export function tempText(w = current()) {
 }
 
 export async function refresh(force = false) {
-  if (inflight || (!force && Date.now() - fetchedAt < TTL)) return;
-  inflight = true; fetchedAt = Date.now();
+  const now = Date.now();
+  if (inflight || (!force && (now - fetchedAt < TTL || now < retryAt))) return;
+  inflight = true;
+  let ok = false;
   try {
-    const g = lsGet(LS_GPS, null);
+    const g = getGps();
     const url = '/api/weather' + (g ? '?lat=' + g.lat + '&lon=' + g.lon : '');
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), 8000);
-    const r = await fetch(url, { signal: ctl.signal });
-    clearTimeout(to);
+    let r;
+    try {
+      r = await fetch(url, { signal: ctl.signal });
+    } finally {
+      clearTimeout(to);
+    }
     if (r.ok) {
       const w = await r.json();
-      if (w && KINDS.includes(w.kind)) {
+      if (isObj(w) && KINDS.includes(w.kind)) {
         const before = live && live.kind;
         live = w;
         if (w.src !== 'none') lsSet(LS_LAST, { at: Date.now(), w });
         if (before !== w.kind) resetParticles();
+        if (!w.err) ok = true;
       }
     }
   } catch (_) {}
+  if (ok) { fetchedAt = Date.now(); retryAt = 0; }
+  else retryAt = Date.now() + RETRY_MS;
   inflight = false;
 }
 
@@ -192,21 +210,38 @@ function spawnLeaf(w, anywhere) {
   };
 }
 
+// Pre-rendered radial blob sprites (cached once per RGB string) to avoid per-frame CanvasGradient allocations.
+const blobs = {};
+function radialBlob(rgb) {
+  if (blobs[rgb]) return blobs[rgb];
+  const sz = 128, r = sz / 2;
+  const cv = document.createElement('canvas');
+  cv.width = sz; cv.height = sz;
+  const c = cv.getContext('2d');
+  const g = c.createRadialGradient(r, r, 0, r, r, r);
+  g.addColorStop(0, 'rgba(' + rgb + ',1)');
+  g.addColorStop(1, 'rgba(' + rgb + ',0)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, sz, sz);
+  return (blobs[rgb] = cv);
+}
+
 // Under the ball: cloud shadows (drawn before ball and flag).
 export function drawGround(ctx, t, w = current()) {
   ensure(w);
   const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 0;
   const wv = windVec(w);
-  for (const c of clouds) {
-    c.x += (wv.x * 0.25 + 2) * dt;
-    if (c.x - c.rx > W + 10) { c.x = -c.rx - 10; c.y = Math.random() * H; }
-    if (c.x + c.rx < -10) { c.x = W + c.rx + 10; c.y = Math.random() * H; }
+  if (clouds.length) {
+    const sprite = radialBlob('0,20,30');
     ctx.save();
-    ctx.translate(c.x, c.y); ctx.scale(1, c.ry / c.rx);
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, c.rx);
-    const a = w.kind === 'partly' ? 0.13 : 0.1;
-    g.addColorStop(0, 'rgba(0,20,30,' + a + ')'); g.addColorStop(1, 'rgba(0,20,30,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, c.rx, 0, 6.2832); ctx.fill();
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = w.kind === 'partly' ? 0.13 : 0.1;
+    for (const c of clouds) {
+      c.x += (wv.x * 0.25 + 2) * dt;
+      if (c.x - c.rx > W + 10) { c.x = -c.rx - 10; c.y = Math.random() * H; }
+      if (c.x + c.rx < -10) { c.x = W + c.rx + 10; c.y = Math.random() * H; }
+      ctx.drawImage(sprite, c.x - c.rx, c.y - c.ry, c.rx * 2, c.ry * 2);
+    }
     ctx.restore();
   }
   // Clear day: a bird's shadow drifts across now and then.
@@ -283,18 +318,20 @@ export function drawSky(ctx, t, w = current()) {
     ctx.fillStyle = l.col; ctx.fillRect(-1.5, -0.8, 3, 1.6);
     ctx.restore();
   }
-  for (const f of fogBands) {
-    f.x += (f.v + wv.x * 0.1) * dt;
-    if (f.x > W + 120) f.x -= W + 240;
-    // soft elliptical bank, drawn twice so it wraps without a seam
-    const c = w.night ? '150,160,185' : '235,240,242';
-    for (const ox of [0, -(W + 240)]) {
-      ctx.save(); ctx.translate(f.x + ox, f.y); ctx.scale(1, f.h / 240);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 120);
-      g.addColorStop(0, 'rgba(' + c + ',' + f.a + ')'); g.addColorStop(1, 'rgba(' + c + ',0)');
-      ctx.fillStyle = g; ctx.fillRect(-120, -120, 240, 240);
-      ctx.restore();
+  if (fogBands.length) {
+    const sprite = radialBlob(w.night ? '150,160,185' : '235,240,242');
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    for (const f of fogBands) {
+      f.x += (f.v + wv.x * 0.1) * dt;
+      if (f.x > W + 120) f.x -= W + 240;
+      ctx.globalAlpha = f.a;
+      // soft elliptical bank, drawn twice so it wraps without a seam
+      for (const ox of [0, -(W + 240)]) {
+        ctx.drawImage(sprite, f.x + ox - 120, f.y - f.h / 2, 240, f.h);
+      }
     }
+    ctx.restore();
   }
   if (w.kind === 'fog') { ctx.fillStyle = w.night ? 'rgba(120,130,150,0.12)' : 'rgba(225,230,232,0.12)'; ctx.fillRect(0, 0, W, H); }
   if (w.kind === 'storm') {

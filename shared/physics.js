@@ -170,7 +170,7 @@ export function step(sim) {
 
   // Water: back to the shot's start spot, one-stroke penalty.
   if (tileAt(hole, b.x, b.y) === 'w') {
-    events.push({ type: 'water', speed: Math.sqrt(b.vx * b.vx + b.vy * b.vy) });
+    events.push({ type: 'water', speed: Math.sqrt(b.vx * b.vx + b.vy * b.vy), x: b.x, y: b.y });
     b.x = sim.shotStart.x; b.y = sim.shotStart.y;
     b.vx = 0; b.vy = 0;
     sim.strokes += 1;
@@ -302,16 +302,18 @@ export function simulateShot(hole, from, shot) {
   shoot(sim, shot);
   const path = [{ x: from.x, y: from.y }];
   let water = false;
+  let waterPos = null;
   let k = 0;
   while (sim.state === 'moving') {
     const ev = step(sim);
-    for (const e of ev) if (e.type === 'water') water = true;
+    for (const e of ev) if (e.type === 'water') { water = true; waterPos = { x: e.x, y: e.y }; }
     k++;
-    if (k % 4 === 0) path.push({ x: sim.ball.x, y: sim.ball.y });
+    if (k % 4 === 0 && !water) path.push({ x: sim.ball.x, y: sim.ball.y });
   }
   const end = { x: sim.ball.x, y: sim.ball.y };
+  const tip = waterPos || end;
   const last = path[path.length - 1];
-  if (last.x !== end.x || last.y !== end.y) path.push({ x: end.x, y: end.y });
+  if (last.x !== tip.x || last.y !== tip.y) path.push({ x: tip.x, y: tip.y });
   return { path, end, holed: sim.state === 'holed', water, strokesAdded: sim.strokes };
 }
 
