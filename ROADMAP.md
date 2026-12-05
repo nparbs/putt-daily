@@ -113,6 +113,8 @@ From the code review (2026-11-22).
 - [x] Aiming QoL: clear cancel-zone feedback when drag is under `MIN_DRAG` and right-click / Esc to cancel an aim on desktop
 - [x] Countdown timer to the next daily course (00:00 UTC) on the title and scorecard once today's round is finished
 
+v0.8.1 (2026-12-05): v0.8.0 showed a blank green screen on any screen where the canvas scale is above 1 (every phone, most desktops). `fit()` ran at startup and read `shotView` before its `let` line. Fixed by declaring it before `fit()`.
+
 ## Later, not committed
 
 - Windmills, moving gates, tunnels, ice

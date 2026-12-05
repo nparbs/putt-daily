@@ -40,6 +40,7 @@ let result = null, resultAt = 0, lipped = false, swallow = false;
 let card = null, copiedAt = -1e9, scroll = 0, note = '', noteAt = 0;
 const courses = new Map();
 let titleLayer = null;
+let shotView = null;               // shot-of-the-day replay; declared before fit() reads it
 fit();
 
 // ---- weather (looks and sounds only)
@@ -247,7 +248,7 @@ function rivalClick() {
 }
 
 // ---- shot of the day: today's once you've played, else yesterday's (no spoilers)
-let ace = null, aceDay = 0, shotView = null;
+let ace = null, aceDay = 0;
 function aceDayNow() { const d = today(); return store.getScored(d) ? d : d - 1; }
 function loadAce() {
   const d = aceDayNow();
