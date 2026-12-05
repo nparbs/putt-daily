@@ -470,6 +470,7 @@ canvas.addEventListener('pointerdown', e => {
     return;
   }
   if (screen === 'shot') { if (hit(p) === 'menu') click('menu'); return; }
+  if (press) return;
   press = { id: e.pointerId, sx: p.x, sy: p.y, ly: p.y, moved: 0 };
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
 });
@@ -487,7 +488,7 @@ canvas.addEventListener('pointerup', e => {
   const p = pos(e), moved = press.moved; press = null;
   if (moved < 5) { const id = hit(p); if (id) click(id); }
 });
-canvas.addEventListener('pointercancel', () => { press = null; swallow = false; });
+canvas.addEventListener('pointercancel', e => { if (press && e.pointerId === press.id) press = null; swallow = false; });
 canvas.addEventListener('wheel', e => {
   if (screen === 'archive') { e.preventDefault(); scroll = Math.max(0, Math.min(maxScroll(), scroll + e.deltaY)); }
   if (screen === 'board') { e.preventDefault(); board.scroll = Math.max(0, Math.min(boardMax(), board.scroll + e.deltaY)); }

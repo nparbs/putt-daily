@@ -25,6 +25,7 @@ export function createInput(canvas, { canAim, onShot, onTap }) {
   canvas.addEventListener('pointerdown', e => {
     e.preventDefault();
     if (e.button === 2) { drag = null; return; }
+    if (drag) return;
     const p = pos(e);
     if (canAim()) {
       drag = { id: e.pointerId, sx: p.x, sy: p.y, cx: p.x, cy: p.y };

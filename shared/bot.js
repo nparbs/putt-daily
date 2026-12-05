@@ -28,9 +28,8 @@ function wobble(shot, rng, skill) {
 }
 
 /** Shots for one hole: [{ax, ay, p}, ...]. */
-export function botHole(hole, skill, seed) {
+export function botHole(hole, skill, seed, field = buildField(hole)) {
   const rng = makeRng(seed);
-  const field = buildField(hole);
   const sim = createSim(hole);
   const shots = [];
   while (sim.state !== 'holed' && sim.strokes < STROKE_LIMIT) {
@@ -54,8 +53,13 @@ export function botHole(hole, skill, seed) {
   return shots;
 }
 
+/** Precompute solver distance fields for all holes in a course. */
+export function botFields(course) {
+  return course.holes.map(buildField);
+}
+
 /** A full round for bot `i` on `course`: { name, shots: [9 arrays] }. */
-export function botRound(course, i) {
+export function botRound(course, i, fields = null) {
   const skill = BOTS[i];
-  return { name: skill.name, shots: course.holes.map((h, k) => botHole(h, skill, hashInts(course.day, k, i, 0xb07))) };
+  return { name: skill.name, shots: course.holes.map((h, k) => botHole(h, skill, hashInts(course.day, k, i, 0xb07), fields ? fields[k] : undefined)) };
 }

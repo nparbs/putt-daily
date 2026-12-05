@@ -102,6 +102,12 @@ test('water: ball returns to shot start with a penalty stroke', () => {
   assert.equal(r.water, true);
   assert.equal(r.strokesAdded, 2);
   assert.deepEqual(r.end, waterHole.tee);
+  const tip = r.path[r.path.length - 1];
+  assert.notDeepEqual(tip, waterHole.tee, 'water trail ends in water, not snapped back to tee');
+  assert.equal(waterHole.tiles[Math.floor(tip.y / 10)][Math.floor(tip.x / 10)], 'w');
+  for (let i = 1; i < r.path.length; i++) {
+    assert.ok(r.path[i].y < r.path[i - 1].y, 'water trail progresses toward hazard without snapping back');
+  }
 
   // Eight attempts into the water caps at the stroke limit.
   const many = Array(10).fill({ ax: 0, ay: -1000, p: 500 });

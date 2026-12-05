@@ -180,7 +180,7 @@ export function drawCard(ctx, ui, st) {
     if (st.rankSub) txt(ctx, st.rankSub, W / 2, yt + 46, CREAM, 'center', '8px monospace');
     if (st.nameErr) button(ctx, ui, 'rename', W / 2 - 40, yt + 46, 80, 20, 'Change name');
   }
-  if (st.vsLine) txt(ctx, st.vsLine, W / 2, st.practice ? yt + 22 : yt + 59, '#ff9a84', 'center', 'bold 8.5px monospace');
+  if (st.vsLine && !st.nameErr) txt(ctx, st.vsLine, W / 2, st.practice ? yt + 22 : yt + 59, '#ff9a84', 'center', 'bold 8.5px monospace');
   else if (!st.practice && st.nextIn && !st.nameErr) txt(ctx, 'Next course in ' + st.nextIn, W / 2, yt + 59, SOFT, 'center', '7.5px monospace');
   button(ctx, ui, 'menu', 8, 282, 48, 28, 'Menu');
   button(ctx, ui, 'board', 60, 282, 56, 28, 'Leaderboard');
