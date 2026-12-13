@@ -90,7 +90,7 @@ From the research agent's survey of daily games and the code audit. Plain theme 
 
 - [x] Stats screen: games played, average vs par, best round, streak and longest streak, rounds-vs-par chart, hole results (aces, under, par, bogey, worse)
 - [x] Cup juice: a short pixel burst when the ball drops, a tiny screen nudge on hard bounces (off with the phone's reduce-motion setting)
-- [ ] Colour-blind help: the scorecard and board already print the +/- number; the shared squares are still colour only
+- [x] Colour-blind help: shared result uses a different shape per class (v0.9)
 - [ ] Bigger minimum text (8 units) for anything that matters, after the phone playtest
 - [x] Day number from server time when the phone clock is more than 2 minutes off (`now` in `/api/version`)
 - [x] Menu screens draw at about 30 fps to save battery; play and replays stay at full rate
@@ -115,17 +115,21 @@ From the code review (2026-11-22).
 
 v0.8.1 (2026-12-05): v0.8.0 showed a blank green screen on any screen where the canvas scale is above 1 (every phone, most desktops). `fit()` ran at startup and read `shotView` before its `let` line. Fixed by declaring it before `fit()`.
 
+## v0.9: quality of life
+
+- [x] Colour-blind help: each hole result has its own shape (star ace, diamond under, circle par, square bogey, triangle worse) in the share text (with a key line) and next to the +/- on the scorecard and in the Stats hole counts
+- [x] Backup code: Stats > Backup code. `PD1.<base64url>.<checksum>`; Restore merges only (never deletes or overwrites), rejects bad codes whole
+- [x] Hole-by-hole community stats on the scorecard (Avg and Ace %): `GET /api/holestats`, cached
+- [x] Hole picker: tap a day in the Archive to play all nine or a single hole as practice
+
 ## Later, not committed
 
 - Windmills, moving gates, tunnels, ice
 - Weekly and all-time boards, hole-in-one counts
-- Hole-by-hole community stats on the scorecard/overlay (today's average strokes and ace rate per hole from `runs.strokes`)
-- Hole picker for practice/archive days so you can jump straight to a specific hole to practice or hunt an ace
 - Private rooms to race friends on today's course
 - Ball and flag skins earned by streaks
 - Streak rewards, golden cup, weekly cup, under-two-minutes mode
 - Streak freeze: one missed day a week doesn't break the streak
-- Export/import backup code for local stats and streaks (no accounts, just a copy-paste transfer between phones)
 - Share one hole's trail as an image after a great shot
 - Milestone badges: first ace, 7-day streak, a full week under par
 - Friends board from shared challenge codes

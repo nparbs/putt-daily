@@ -103,6 +103,7 @@ SQLite at `$DATA_DIR/putt-daily.db`, table `runs (day, pid, nick, total, strokes
 - `POST /api/run` also returns `code`: 8 letters/digits, one per human run, made on first submit.
 - `GET /api/challenge?c=CODE&pid=X` `{ day, nick, total, par, diff, strokes, shots, self }` (no device id); 404 if unknown. The client keeps it as `pd.rival` and shows it for that day only.
 - `GET /api/shot?day=N` `{ day, ace: { nick, bot, hole, shot } | null }`: people before bots, then the later hole, then the earliest. Cached 60 s.
+- `GET /api/holestats?day=N` `{ day, players, holes: [9 x { avg, ace }] }` from `runs.strokes`, people only (bots excluded). `avg` is mean strokes, `ace` the hole-in-one percent (1 decimal); both null with no players. Cached server-side 60 s for today, 10 min for past days; sent with `Cache-Control: public, max-age` of the same length; the shared read limiter applies.
 - `/?vs=CODE` serves the page with Open Graph tags for that run; `/` gets today's. Images: `/og/<day>.png`, `/og/c/<code>.png` (`server/og.js`, 1200 x 630, own PNG encoder).
 - PWA: `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png`, `/favicon.png`, `/sw.js` (cache named by build; `/api/*` never cached).
 - `SITE` env var sets the absolute URL used in the tags (default `https://putt.parbs.online`).

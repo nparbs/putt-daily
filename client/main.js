@@ -7,7 +7,8 @@ import * as wx from './weather.js';
 import { drawResult, resultLabel, MAX_STROKES } from './hud.js';
 import { unlockAudio, sfx, startMusic, setMusicOn, setSfxOn, isMusicOn, isSfxOn, setWeatherAmbience } from './audio.js';
 import * as store from './store.js';
-import { drawPlayHud, drawTitle, drawCard, drawArchive, drawSettings, drawBoard, drawShotHud, drawStats, fmtDiff, ROW_H, VIEW_H, BOARD_ROW, BOARD_VIEW } from './screens.js';
+import { shareSquares, SHARE_KEY } from './marks.js';
+import { drawPlayHud, drawTitle, drawCard, drawArchive, drawSettings, drawBoard, drawShotHud, drawStats, drawPicker, fmtDiff, ROW_H, VIEW_H, BOARD_ROW, BOARD_VIEW } from './screens.js';
 
 const SITE = 'https://putt.parbs.online';
 const canvas = document.getElementById('game');
@@ -85,6 +86,15 @@ function startRun(day, mode) {
   store.saveRun(mode, run);
   enterHole(); screen = 'play';
 }
+// One hole of a practice day (hole picker). Not saved, not scored, not resumable.
+const single = () => run && run.mode === 'hole';
+const saveProgress = () => { if (!single()) store.saveRun(run.mode, run); };
+const holeLast = new Map();          // 'day:hole' -> strokes of your last go this session
+function startHole(day, k) {
+  course = courseFor(day);
+  run = { day, mode: 'hole', idx: k, strokes: [], shots: [] };
+  enterHole(); screen = 'play';
+}
 function resumeRun(r) {
   run = r; course = courseFor(r.day);
   enterHole(); screen = 'play';
@@ -111,6 +121,15 @@ function checkFinish(silent, now = performance.now()) {
   const holed = sim.state === 'holed';
   if (!(holed || (sim.state === 'rest' && sim.strokes >= MAX_STROKES))) return;
   const n = Math.min(sim.strokes, MAX_STROKES);
+  if (single()) {
+    const holeNo = run.idx + 1;
+    holeLast.set(run.day + ':' + holeNo, n);
+    loadTrails(run.day, holeNo, hole, run.shots.slice());
+    result = { label: resultLabel(n, hole.par, holed), final: true, single: true, strokes: n };
+    resultAt = now;
+    if (!silent && holed) { if (n === 1) play('cheer', 1); else if (n <= hole.par) play('applause', 1); }
+    return;
+  }
   const last = run.idx >= 8;
   const holeNo = run.idx + 1, mine = run.shots.slice();
   run.holes = Array.isArray(run.holes) ? run.holes : [];
@@ -217,7 +236,29 @@ function onEvents(evs) {
   }
 }
 
-function goCard() { screen = 'card'; }
+function goCard() { screen = 'card'; loadHoleStats(card.day); }
+let hs = { day: 0, data: null, loading: false };
+function loadHoleStats(day) {
+  if (hs.day === day && (hs.data || hs.loading)) return;
+  hs = { day, data: null, loading: true };
+  net.getHoleStats(day).then(r => {
+    if (hs.day !== day) return;
+    hs.loading = false;
+    if (r.ok && r.body && Array.isArray(r.body.holes)) hs.data = r.body;
+    else hs.day = 0;                       // try again next time the card opens
+  });
+}
+// ---- hole picker
+let pick = null;
+function openPicker(day) {
+  pick = { day, course: courseFor(day) };
+  screen = 'pick';
+}
+function pickerState() {
+  const c = pick.course, b = store.getBest(pick.day);
+  return { day: pick.day, course: c.name, date: dateOfDay(pick.day), best: b ? b.t : 0, holes: c.holes,
+    bests: c.holes.map((_, i) => holeLast.get(pick.day + ':' + (i + 1)) || 0) };
+}
 
 // ---- challenge: a friend's run from a ?vs=<code> link
 let rivalNote = '';
@@ -303,6 +344,7 @@ function cardState() {
     nextIn: scored && card.day === today() ? nextIn() : '',
     vsLine: (() => { const rv = rivalFor(card.day); return rv ? vsText(card.strokes.reduce((a, b) => a + b, 0), rv) + ' (' + rv.total + ')' : ''; })(),
     ...rankInfo(card.day, scored),
+    holeStats: hs.day === card.day ? hs.data : null, holeStatsLoading: hs.day === card.day && hs.loading,
   };
 }
 function rankInfo(day, scored) {
@@ -316,17 +358,18 @@ function rankInfo(day, scored) {
   if (sub.err === 'name') return { rankLine: 'That name is not allowed on the board', rankSub: '', nameErr: true };
   if (sub.err === 'offline') return { rankLine: 'Offline: will send when connected', rankSub: '' };
   if (sub.err === 'old') return { rankLine: 'Played before the leaderboard opened', rankSub: '' };
+  if (sub.err === 'restored') return { rankLine: 'Restored from a backup code', rankSub: '' };
   return { rankLine: 'Not on the leaderboard', rankSub: '' };
 }
 
 // ---- share
 function shareText(day, strokes, pars) {
   const t = strokes.reduce((a, b) => a + b, 0), d = t - pars.reduce((a, b) => a + b, 0);
-  const sq = strokes.map((s, i) => { const x = s - pars[i]; return x < 0 ? '\u{1F7E6}' : x === 0 ? '\u{1F7E9}' : x === 1 ? '\u{1F7E8}' : '\u{1F7E5}'; });
+  const sq = shareSquares(strokes, pars);
   const sc = store.getScored(day), sub = sc && sc.sub;
   const rank = sub && sub.rank ? ' · #' + sub.rank + ' of ' + sub.of : '';
   const link = sub && sub.code ? SITE + '/?vs=' + sub.code : SITE;
-  return 'Putt Daily #' + day + ' · ' + t + ' (' + fmtDiff(d) + ')' + rank + '\n' + sq.join('') + '\n' + link;
+  return 'Putt Daily #' + day + ' · ' + t + ' (' + fmtDiff(d) + ')' + rank + '\n' + sq + '\n' + SHARE_KEY + '\n' + link;
 }
 // The phone share sheet where there is one, else the clipboard.
 const canShare = () => { try { return !!navigator.share && matchMedia('(pointer: coarse)').matches; } catch (_) { return false; } };
@@ -371,6 +414,35 @@ nickForm.addEventListener('submit', e => {
 });
 document.getElementById('nickcancel').addEventListener('click', () => { nickBox.hidden = true; nickDone = null; });
 
+// ---- backup code overlay (DOM, CSP-safe)
+const bkBox = document.getElementById('backup'), bkText = document.getElementById('backupcode'), bkMsg = document.getElementById('backupmsg');
+const bkSay = (m, cls = '') => { bkMsg.textContent = m; bkMsg.className = cls; };
+let bkMine = '';
+function openBackup() {
+  bkMine = store.exportBackup();
+  bkText.value = bkMine; bkSay('');
+  bkBox.hidden = false;
+}
+document.getElementById('backupclose').addEventListener('click', () => { bkBox.hidden = true; bkText.blur(); });
+document.getElementById('backupcopy').addEventListener('click', async () => {
+  const mine = store.exportBackup();
+  bkText.value = mine; bkMine = mine;
+  bkSay((await copyText(mine)) ? 'Copied. Keep it somewhere safe.' : 'Select the code and copy it.', 'ok');
+});
+document.getElementById('backuprestore').addEventListener('click', () => {
+  const v = bkText.value.trim();
+  if (v === bkMine) { bkSay('That is the code from this phone. Paste the one from your other phone.', 'err'); return; }
+  if (!v) { bkSay('Paste a backup code here first.', 'err'); return; }
+  const r = store.importBackup(v, today());
+  if (!r.ok) {
+    bkSay({ format: 'That is not a backup code.', checksum: 'The code is damaged or cut short. Nothing was changed.', size: 'That code is too long.', data: 'That code does not look right. Nothing was changed.' }[r.err] || 'Could not read that code.', 'err');
+    return;
+  }
+  archiveCache = null; statsCache = null;
+  bkSay(r.added ? 'Restored ' + r.added + (r.added === 1 ? ' day' : ' days') + (r.kept ? ' (' + r.kept + ' already here)' : '') + '.' : 'Nothing new: all ' + r.kept + ' days were already here.', 'ok');
+  bkMine = store.exportBackup(); bkText.value = bkMine;
+});
+
 // ---- actions
 function doPlay() {
   const d = today(), r = store.loadRun('daily');
@@ -413,9 +485,12 @@ function click(id) {
   else if (id === 'play') doPlay();
   else if (id === 'practice') doPractice(today());
   else if (id === 'again') doPractice(card.day);
-  else if (id === 'archive') { screen = 'archive'; scroll = 0; }
+  else if (id === 'archive') { if (screen !== 'pick') scroll = 0; screen = 'archive'; }
   else if (id === 'settings') screen = 'settings';
   else if (id === 'stats') screen = 'stats';
+  else if (id === 'backup') openBackup();
+  else if (id === 'pick:all') doPractice(pick.day);
+  else if (id.startsWith('pick:')) startHole(pick.day, Number(id.slice(5)));
   else if (id === 'board') openBoard(screen === 'card' && card ? card.day : today());
   else if (id === 'board:prev') { if (board.day > 1) openBoard(board.day - 1); }
   else if (id === 'board:next') { if (board.day < today()) openBoard(board.day + 1); }
@@ -429,7 +504,7 @@ function click(id) {
     });
   } else if (id === 'rival') rivalClick();
   else if (id === 'rival:x') store.setRival(null);
-  else if (id === 'shot') openShot(); else if (id.startsWith('day:')) doPractice(Number(id.slice(4)));
+  else if (id === 'shot') openShot(); else if (id.startsWith('day:')) openPicker(Number(id.slice(4)));
   else if (id.startsWith('wx:')) weatherClick(id.slice(3));
 }
 
@@ -497,14 +572,14 @@ canvas.addEventListener('wheel', e => {
 const input = createInput(canvas, {
   canAim: () => screen === 'play' && !swallow && !result && sim.state === 'rest',
   onShot: s => {
-    shoot(sim, s); run.shots.push(s); store.saveRun(run.mode, run);
+    shoot(sim, s); run.shots.push(s); saveProgress();
     play('putt', s.p / 1000);
     buzz(Math.round(6 + s.p / 1000 * 14));
   },
   onTap: () => {
     if (screen !== 'play' || swallow || !result || performance.now() - resultAt < 350) return;
     ui_sfx();
-    if (result.final) goCard(); else enterHole();
+    if (result.single) openPicker(run.day); else if (result.final) goCard(); else enterHole();
   },
 });
 
@@ -559,9 +634,9 @@ function drawOnce(now) {
     drawBurst(now);
     if (sk) ctx.setTransform(K, 0, 0, K, 0, 0);
     if (result && trails) drawTrails(ctx, trails, now - trailsAt);
-    const shown = result ? run.idx : run.idx + 1;   // run.idx already advanced once the hole is done
+    const shown = single() ? run.idx + 1 : result ? run.idx : run.idx + 1;   // run.idx already advanced once the hole is done
     const roundDiff = run.strokes.length ? run.strokes.reduce((a, s, i) => a + s - course.holes[i].par, 0) : null;
-    drawPlayHud(ctx, ui, { hole: shown, name: hole.name || hole.id, par: hole.par, strokes: sim.strokes, practice: run.mode === 'practice', roundDiff });
+    drawPlayHud(ctx, ui, { hole: shown, name: hole.name || hole.id, par: hole.par, strokes: sim.strokes, practice: run.mode !== 'daily', roundDiff });
     if (result) {
       const rv = rivalFor(run.day), done = run.idx;   // holes finished so far
       let extra = '';
@@ -569,7 +644,7 @@ function drawOnce(now) {
         const lead = rv.strokes.slice(0, done).reduce((a, b) => a + b, 0) - run.strokes.reduce((a, b) => a + b, 0);
         extra = rv.nick.slice(0, 12) + ' took ' + rv.strokes[done - 1] + (lead > 0 ? ' \u00B7 you lead by ' + lead : lead < 0 ? ' \u00B7 down ' + (-lead) : ' \u00B7 level');
       }
-      drawResult(ctx, result.label, result.final ? 'Tap for scorecard' : 'Tap for next hole', hole.cup.y, extra);
+      drawResult(ctx, result.label, result.single ? 'Tap to pick a hole' : result.final ? 'Tap for scorecard' : 'Tap for next hole', hole.cup.y, extra);
     }
   } else if (screen === 'shot' && shotView) {
     acc = 0;
@@ -584,6 +659,7 @@ function drawOnce(now) {
     else if (screen === 'card') drawCard(ctx, ui, cardState());
     else if (screen === 'archive') drawArchive(ctx, ui, { days: archiveDays(), scroll });
     else if (screen === 'stats') drawStats(ctx, ui, cachedStats());
+    else if (screen === 'pick' && pick) drawPicker(ctx, ui, pickerState());
   }
 }
 try {
@@ -594,7 +670,7 @@ try {
   if (new URLSearchParams(location.search).has('dev')) window.__putt = {
     state: () => ({ screen, idx: run && run.idx, sim: sim && sim.state, result: !!result, trails: trails ? trails.length : 0, card: screen === 'card' ? cardState() : null }),
     play: doPlay,
-    shoot: s => { shoot(sim, s); run.shots.push(s); store.saveRun(run.mode, run); },
+    shoot: s => { shoot(sim, s); run.shots.push(s); saveProgress(); },
     next: () => { if (result.final) goCard(); else enterHole(); },
     course: () => course,
   };

@@ -97,6 +97,69 @@ export const storageOk = (() => {
   try { localStorage.setItem('pd.t', '1'); localStorage.removeItem('pd.t'); return true; } catch (_) { return false; }
 })();
 
+// ---- backup code: "PD1.<base64url json>.<checksum>". Scored days, best scores and the nickname;
+// no device id and no shot lists. Import only ever adds: it never deletes or overwrites.
+const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h.toString(16).padStart(8, '0'); };
+const b64e = (s) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = (s) => atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+export const BACKUP_MAX = 60000;
+
+export function exportBackup() {
+  const all = days(), d = {};
+  for (const k of Object.keys(all)) {
+    const n = Number(k), e = all[k];
+    if (!Number.isInteger(n) || n < 1 || !isObj(e)) continue;
+    const sc = getScored(n), has = sc || (Number.isFinite(e.b) && Number.isFinite(e.bp));
+    if (!has) continue;
+    d[n] = [sc ? sc.s.join('') : '', sc ? sc.p : 0, Number.isFinite(e.b) ? e.b : 0, Number.isFinite(e.bp) ? e.bp : 0];
+  }
+  const body = JSON.stringify({ v: 1, n: getNick(), d });
+  return 'PD1.' + b64e(body) + '.' + fnv(body);
+}
+
+// Returns { ok: true, added, kept } or { err: 'format' | 'checksum' | 'data' | 'size' }.
+export function importBackup(code, today = 1e9) {
+  if (typeof code !== 'string') return { err: 'format' };
+  code = code.replace(/\s+/g, '');
+  if (code.length > BACKUP_MAX) return { err: 'size' };
+  const m = /^PD1\.([A-Za-z0-9_-]+)\.([0-9a-f]{8})$/.exec(code);
+  if (!m) return { err: 'format' };
+  let body, data;
+  try { body = b64d(m[1]); } catch (_) { return { err: 'format' }; }
+  if (fnv(body) !== m[2]) return { err: 'checksum' };
+  try { data = JSON.parse(body); } catch (_) { return { err: 'format' }; }
+  if (!isObj(data) || data.v !== 1 || !isObj(data.d) || (data.n !== '' && !validNick(data.n))) return { err: 'data' };
+  const clean = [];
+  for (const k of Object.keys(data.d)) {
+    const n = Number(k), e = data.d[k];
+    if (!/^\d{1,5}$/.test(k) || n < 1 || n > today + 1) return { err: 'data' };
+    if (!Array.isArray(e) || e.length !== 4 || typeof e[0] !== 'string') return { err: 'data' };
+    const [s, p, b, bp] = e;
+    if (![p, b, bp].every(Number.isInteger) || p < 0 || p > 100 || b < 0 || b > 100 || bp < 0 || bp > 100) return { err: 'data' };
+    let sc = null;
+    if (s !== '') {
+      if (!/^[1-8]{9}$/.test(s) || p < 9) return { err: 'data' };
+      sc = s.split('').map(Number);
+    } else if (p !== 0) return { err: 'data' };
+    if (b && (b < 9 || bp < 9)) return { err: 'data' };
+    if (sc && !b) return { err: 'data' };
+    clean.push({ n, sc, p, b, bp });
+  }
+  // everything checked: now merge
+  const all = days();
+  let added = 0, kept = 0;
+  for (const c of clean) {
+    const d = isObj(all[c.n]) ? all[c.n] : {};
+    let changed = false;
+    if (c.sc && !isObj(d.sc)) { d.sc = { s: c.sc, t: c.sc.reduce((a, b) => a + b, 0), p: c.p, h: null, sub: { err: 'restored' } }; changed = true; }
+    if (c.b && (!Number.isFinite(d.b) || c.b < d.b)) { d.b = c.b; d.bp = c.bp; changed = true; }
+    if (changed) { all[c.n] = d; added++; } else kept++;
+  }
+  if (added) set(KEYS.days, all);
+  if (data.n && !getNick()) setNick(data.n);
+  return { ok: true, added, kept };
+}
+
 // Totals over every scored daily run on this device.
 export function stats(today, pars) {
   const all = days();

@@ -196,12 +196,13 @@ async function handle(req, res) {
     return send(res, 400, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Bad request');
   }
 
-  if (['/api/run', '/api/board', '/api/trails', '/api/challenge', '/api/shot'].includes(pathname)) {
+  if (['/api/run', '/api/board', '/api/trails', '/api/challenge', '/api/shot', '/api/holestats'].includes(pathname)) {
     const ip = clientIp(req);
     const out = await handlePlayers(req, url, pathname, ip);
     if (out.invalidateOg) pngCache.delete('c' + out.invalidateOg);
     const hdrs = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
     if (out.status === 413) hdrs.Connection = 'close';
+    if (out.cacheSec && out.status === 200) hdrs['Cache-Control'] = 'public, max-age=' + out.cacheSec;
     return send(res, out.status, hdrs, JSON.stringify(out.body));
   }
 

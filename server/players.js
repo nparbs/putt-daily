@@ -8,6 +8,7 @@
 // GET  /api/trails?day=N&hole=K   up to 30 shot lists for that hole
 // GET  /api/challenge?c=CODE      a shared run to play against
 // GET  /api/shot?day=N            the day's best hole-in-one
+// GET  /api/holestats?day=N       per hole: average strokes and ace rate (people only), cached
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -56,6 +57,7 @@ const q = {
   setCode: db.prepare('UPDATE runs SET code = ? WHERE id = ? AND code IS NULL'),
   setNick: db.prepare('UPDATE runs SET nick = ? WHERE id = ?'),
   byCode: db.prepare('SELECT * FROM runs WHERE code = ?'),
+  humanStrokes: db.prepare('SELECT strokes FROM runs WHERE day = ? AND bot = 0 ORDER BY created LIMIT 5000'),
   aces: db.prepare('SELECT nick, bot, strokes, shots FROM runs WHERE day = ? ORDER BY bot, created LIMIT 2000'),
 };
 
@@ -99,6 +101,28 @@ function shotOfDay(day) {
   aceCache.set(day, { at: Date.now(), v: best });
   if (aceCache.size > 8) aceCache.delete(aceCache.keys().next().value);
   return best;
+}
+
+// Hole-by-hole community stats from runs.strokes (people only, never bots). Cached: a minute
+// for today (runs keep arriving), ten for past days.
+const statsCache = new Map();
+function holeStats(day) {
+  const hit = statsCache.get(day), ttl = day >= dayNumber() ? 60e3 : 600e3;
+  if (hit && Date.now() - hit.at < ttl) return hit.v;
+  const sum = new Array(9).fill(0), aces = new Array(9).fill(0);
+  let n = 0;
+  for (const row of q.humanStrokes.all(day)) {
+    let st;
+    try { st = JSON.parse(row.strokes); } catch (_) { continue; }
+    if (!Array.isArray(st) || st.length !== 9) continue;
+    n++;
+    for (let k = 0; k < 9; k++) { sum[k] += st[k]; if (st[k] === 1) aces[k]++; }
+  }
+  const v = { day, players: n, holes: sum.map((t, k) => ({ avg: n ? Math.round(t / n * 100) / 100 : null, ace: n ? Math.round(aces[k] / n * 1000) / 10 : null })) };
+  statsCache.delete(day);
+  statsCache.set(day, { at: Date.now(), v });
+  if (statsCache.size > 64) statsCache.delete(statsCache.keys().next().value);
+  return v;
 }
 
 // Bots fill the board only while fewer than this many people have played.
@@ -294,6 +318,13 @@ export async function handlePlayers(req, url, pathname, ip) {
     const pid = url.searchParams.get('pid') || '';
     const { pid: owner, ...pub } = ch;
     return { status: 200, body: { ...pub, self: !!pid && pid === owner } };
+  }
+
+  if (pathname === '/api/holestats') {
+    if (limited(ip, 'read', 240, 60e3)) return { status: 429, body: { error: 'slow down' } };
+    const day = intParam(url, 'day');
+    if (day == null || day < 1 || day > dayNumber()) return { status: 400, body: { error: 'day' } };
+    return { status: 200, body: holeStats(day), cacheSec: day >= dayNumber() ? 60 : 600 };
   }
 
   if (pathname === '/api/shot') {

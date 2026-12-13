@@ -24,6 +24,19 @@
     </div>
   </form>
 </div>
+<div id="backup" hidden>
+  <form id="backupform" autocomplete="off">
+    <p class="big">Backup code</p>
+    <p>Copy this code to keep your stats and streak. To move to another phone, paste it there and tap Restore.</p>
+    <textarea id="backupcode" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    <p id="backupmsg"></p>
+    <div class="row">
+      <button type="button" id="backupcopy">Copy</button>
+      <button type="button" id="backuprestore">Restore</button>
+      <button type="button" id="backupclose">Close</button>
+    </div>
+  </form>
+</div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

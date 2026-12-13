@@ -22,3 +22,4 @@ export const getBoard = (day, pid) => call('/api/board?day=' + day + '&pid=' + e
 export const getTrails = (day, hole) => call('/api/trails?day=' + day + '&hole=' + hole);
 export const getChallenge = (code, pid) => call('/api/challenge?c=' + encodeURIComponent(code) + '&pid=' + encodeURIComponent(pid));
 export const getShot = day => call('/api/shot?day=' + day);
+export const getHoleStats = day => call('/api/holestats?day=' + day);

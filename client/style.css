@@ -10,24 +10,32 @@ canvas {
   touch-action: none; background: #14301c;
 }
 .offscreen { position: fixed; left: -9999px; top: 0; }
-#nick {
+#nick, #backup {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(10, 25, 14, 0.85); font-family: monospace; color: #f4efd8;
 }
-#nick[hidden] { display: none; }
-#nickform {
+#nick[hidden], #backup[hidden] { display: none; }
+#nickform, #backupform {
   box-sizing: border-box; width: min(320px, 90vw); padding: 16px; text-align: center;
   background: #1a3d25; border: 2px solid #e8c26a; box-shadow: 0 4px 0 #0c1f12;
   -webkit-user-select: text; user-select: text;
 }
-#nickform p { margin: 0 0 10px; font-size: 13px; color: #bcd8b0; }
-#nickform p.big { font-size: 18px; font-weight: bold; color: #e8c26a; }
+#nickform p, #backupform p { margin: 0 0 10px; font-size: 13px; color: #bcd8b0; }
+#nickform p.big, #backupform p.big { font-size: 18px; font-weight: bold; color: #e8c26a; }
 #nickinput {
   box-sizing: border-box; width: 100%; padding: 10px; font: 16px monospace; text-align: center;
   background: #0c1f12; color: #fff; border: 2px solid #3a8a50; border-radius: 0; touch-action: auto;
 }
-#nickform .row { display: flex; gap: 10px; margin-top: 12px; }
-#nickform button {
+#nickform .row, #backupform .row { display: flex; gap: 10px; margin-top: 12px; }
+#nickform button, #backupform button {
   flex: 1; min-height: 44px; font: bold 14px monospace; color: #fff; background: #2a6b3c;
   border: 2px solid #e8c26a; border-radius: 0; cursor: pointer;
 }
+#backupcode {
+  box-sizing: border-box; width: 100%; padding: 8px; font: 12px monospace; background: #0c1f12; color: #fff;
+  border: 2px solid #3a8a50; border-radius: 0; resize: none; touch-action: auto; word-break: break-all;
+  -webkit-user-select: text; user-select: text;
+}
+#backupmsg { min-height: 16px; margin: 8px 0 0 !important; }
+#backupmsg.err { color: #ff9a84; }
+#backupmsg.ok { color: #a7f070; }

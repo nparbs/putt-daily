@@ -2,6 +2,7 @@
 // Text is drawn at full device resolution (see view.js), so it stays sharp.
 import { W, H } from './input.js';
 import * as wx from './weather.js';
+import { holeClass, drawMark, MARK_COLOR } from './marks.js';
 
 export const GOLD = '#f2c75c', CREAM = '#fbf6e4', SOFT = '#c6e2bb';
 export const FAM = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -157,23 +158,33 @@ export function drawCard(ctx, ui, st) {
   if (st.course) txt(ctx, st.course.slice(0, 34), W / 2, 26, SOFT, 'center', '8px monospace');
   if (st.practice) txt(ctx, 'PRACTICE · not scored', W / 2, 36, '#ffb06a', 'center', 'bold 7px monospace');
   const y0 = 48;
-  txt(ctx, 'Hole', 16, y0, SOFT, 'left', 'bold 7px monospace'); txt(ctx, 'Par', 74, y0, SOFT, 'left', 'bold 7px monospace');
-  txt(ctx, 'Strokes', 118, y0, SOFT, 'center', 'bold 7px monospace'); txt(ctx, '+/-', 158, y0, SOFT, 'center', 'bold 7px monospace');
+  const hs = st.holeStats && st.holeStats.players ? st.holeStats : null;
+  txt(ctx, 'Hole', 16, y0, SOFT, 'left', 'bold 7px monospace'); txt(ctx, 'Par', 38, y0, SOFT, 'left', 'bold 7px monospace');
+  txt(ctx, 'You', 66, y0, SOFT, 'center', 'bold 7px monospace'); txt(ctx, '+/-', 93, y0, SOFT, 'center', 'bold 7px monospace');
+  txt(ctx, 'Avg', 133, y0, SOFT, 'center', 'bold 7px monospace'); txt(ctx, 'Ace %', 160, y0, SOFT, 'center', 'bold 7px monospace');
   let tp = 0, ts = 0;
   for (let i = 0; i < 9; i++) {
     const y = y0 + 13 + i * 15, p = st.pars[i], s = st.strokes[i], d = s - p;
     tp += p; ts += s;
     if (i % 2 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(12, y - 3, W - 24, 14); }
-    txt(ctx, String(i + 1), 20, y, CREAM, 'left', '9px monospace'); txt(ctx, String(p), 77, y, CREAM, 'left', '9px monospace');
-    txt(ctx, String(s), 118, y, CREAM, 'center', 'bold 9px monospace');
-    ctx.fillStyle = diffColor(d); ctx.globalAlpha = 0.22; ctx.fillRect(146, y - 2, 24, 12); ctx.globalAlpha = 1;
-    txt(ctx, fmtDiff(d), 158, y, diffColor(d), 'center', 'bold 9px monospace');
+    txt(ctx, String(i + 1), 20, y, CREAM, 'left', '9px monospace'); txt(ctx, String(p), 41, y, CREAM, 'left', '9px monospace');
+    txt(ctx, String(s), 66, y, CREAM, 'center', 'bold 9px monospace');
+    const cls = holeClass(s, p);
+    ctx.fillStyle = diffColor(d); ctx.globalAlpha = 0.22; ctx.fillRect(80, y - 2, 27, 12); ctx.globalAlpha = 1;
+    drawMark(ctx, cls, 85, y + 4, 2.6);
+    txt(ctx, fmtDiff(d), 98, y, diffColor(d), 'center', 'bold 9px monospace');
+    if (hs && hs.holes[i] && hs.holes[i].avg != null) {
+      const h = hs.holes[i];
+      txt(ctx, h.avg.toFixed(1), 133, y + 0.5, SOFT, 'center', 'bold 8px monospace');
+      txt(ctx, (h.ace >= 10 ? Math.round(h.ace) : h.ace.toFixed(1).replace(/\.0$/, '')) + '%', 160, y + 0.5, h.ace > 0 ? GOLD : '#9fb6a5', 'center', 'bold 8px monospace');
+    } else txt(ctx, st.holeStatsLoading ? '..' : '-', 133, y + 0.5, '#9fb6a5', 'center', '8px monospace');
   }
   const yt = y0 + 13 + 9 * 15 + 4;
   ctx.fillStyle = GOLD; ctx.fillRect(12, yt - 3, W - 24, 0.8);
   txt(ctx, 'Total', 20, yt + 2, CREAM, 'left', 'bold 11px monospace');
-  txt(ctx, String(ts), 118, yt + 2, CREAM, 'center', 'bold 11px monospace');
-  txt(ctx, fmtDiff(ts - tp), 158, yt + 2, diffColor(ts - tp), 'center', 'bold 11px monospace');
+  txt(ctx, String(ts), 66, yt + 2, CREAM, 'center', 'bold 11px monospace');
+  txt(ctx, fmtDiff(ts - tp), 93, yt + 2, diffColor(ts - tp), 'center', 'bold 11px monospace');
+  txt(ctx, hs ? hs.players + (hs.players === 1 ? ' player' : ' players') : '', 160, yt + 5, SOFT, 'right', '6.5px monospace');
   if (!st.practice) {
     txt(ctx, 'Streak ' + st.streak + (st.nick ? '  \u00B7  ' + st.nick : ''), W / 2, yt + 19, SOFT, 'center', '8px monospace');
     if (st.rankLine) txt(ctx, st.rankLine, W / 2, yt + 33, GOLD, 'center', 'bold 9px monospace');
@@ -318,15 +329,39 @@ export function drawStats(ctx, ui, st) {
 
   panel(ctx, 8, 222, W - 16, 52);
   txt(ctx, 'Holes', 16, 227, SOFT, 'left', 'bold 7.5px monospace');
-  const H5 = [['Aces', st.holes.ace, GOLD], ['Under', st.holes.under, '#86d0ff'], ['Par', st.holes.par, '#a7f070'],
-    ['Bogey', st.holes.bogey, '#ffd84a'], ['Worse', st.holes.worse, '#ff6a4d']];
+  const H5 = [['Aces', 'ace', st.holes.ace, GOLD], ['Under', 'under', st.holes.under, '#86d0ff'], ['Par', 'par', st.holes.par, '#a7f070'],
+    ['Bogey', 'bogey', st.holes.bogey, '#ffd84a'], ['Worse', 'worse', st.holes.worse, '#ff6a4d']];
   const hw = (W - 24) / 5;
-  H5.forEach(([l, v, c], i) => {
+  H5.forEach(([l, cls, v, c], i) => {
     const cx = 12 + hw * i + hw / 2;
-    txt(ctx, String(v), cx, 239, c, 'center', 'bold 11px monospace');
-    txt(ctx, l, cx, 255, SOFT, 'center', '6.5px monospace');
+    txt(ctx, String(v), cx, 236, c, 'center', 'bold 11px monospace');
+    drawMark(ctx, cls, cx - 9, 258, 2.6);
+    txt(ctx, l, cx + 3, 254.5, SOFT, 'center', '6.5px monospace');
   });
 
   button(ctx, ui, 'menu', 8, 282, 76, 26, 'Back');
-  txt(ctx, st.played ? 'Daily runs on this device' : 'Play a daily round to start', W - 8, 291, SOFT, 'right', '7px monospace');
+  button(ctx, ui, 'backup', 92, 282, 80, 26, 'Backup code');
+}
+
+// ---- hole picker: jump straight to one hole of a past (or today's) course, as practice
+export function drawPicker(ctx, ui, st) {
+  panel(ctx, 8, 6, W - 16, 40);
+  txt(ctx, 'DAY ' + st.day + ' PRACTICE', W / 2, 11, GOLD, 'center', 'bold 11px monospace');
+  txt(ctx, st.course.slice(0, 34), W / 2, 26, SOFT, 'center', '8px monospace');
+  txt(ctx, st.date + (st.best ? ' · best ' + st.best : ''), W / 2, 36, CREAM, 'center', '6.5px monospace');
+  button(ctx, ui, 'pick:all', 8, 52, W - 16, 26, 'Play all nine holes', true, 'main');
+  txt(ctx, 'Or tap one hole to practise it', W / 2, 84, SOFT, 'center', '7.5px monospace');
+  const tw = 52, th = 54, gap = 4, x0 = 8, y0 = 96;
+  for (let i = 0; i < 9; i++) {
+    const x = x0 + (i % 3) * (tw + gap), y = y0 + Math.floor(i / 3) * (th + gap), h = st.holes[i];
+    button(ctx, ui, 'pick:' + i, x, y, tw, th, '');
+    txt(ctx, String(i + 1), x + tw / 2, y + 5, GOLD, 'center', 'bold 15px monospace');
+    txt(ctx, 'Par ' + h.par, x + tw / 2, y + 23, CREAM, 'center', 'bold 8px monospace');
+    let nm = h.name || '';
+    ctx.font = '6.5px ' + FAM;
+    while (nm.length > 3 && ctx.measureText(nm).width > tw - 4) nm = nm.slice(0, -1);
+    txt(ctx, nm, x + tw / 2, y + 36, SOFT, 'center', '6.5px monospace');
+    if (st.bests[i]) txt(ctx, 'last ' + st.bests[i], x + tw / 2, y + 44, '#9fb6a5', 'center', '6px monospace');
+  }
+  button(ctx, ui, 'archive', 8, 282, 76, 26, 'Back');
 }
